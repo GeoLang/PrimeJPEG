@@ -340,7 +340,9 @@ pub(super) fn available() -> bool {
 
 #[cfg(target_arch = "x86_64")]
 fn slow_deposit() -> bool {
-    let (vendor, id) = (__cpuid(0), __cpuid(1));
+    // SAFETY: every x86-64 processor has `cpuid`; newer compilers count the call as safe.
+    #[allow(unused_unsafe)]
+    let (vendor, id) = unsafe { (__cpuid(0), __cpuid(1)) };
     let amd = (vendor.ebx, vendor.edx, vendor.ecx) == (0x6874_7541, 0x6974_6E65, 0x444D_4163);
     let family = (id.eax >> 8 & 15) + (id.eax >> 20 & 255);
     amd && family < 0x19

@@ -2521,7 +2521,7 @@ macro_rules! irreversible {
 irreversible!(f32, f64);
 
 /// A single float of the 9/7 kernel on an Intel processor without the instruction that rounds
-/// a multiply-add once. Its lifting is `f32`'s with every step by [`once`], which gives the
+/// a multiply-add once. Its lifting is `f32`'s with every step by `once`, which gives the
 /// same samples and is far quicker there than the library routine `f32` falls back on. It is
 /// a type of its own so that what is built for processors with the instruction stays as it is.
 #[cfg(target_arch = "x86_64")]

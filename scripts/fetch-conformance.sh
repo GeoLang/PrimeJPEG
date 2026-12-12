@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 OUT="$(cd "$(dirname "$0")/.." && pwd)/tests/conformance"
-BASE=https://raw.githubusercontent.com/uclouvain/openjpeg-data/master
-for dir in input/conformance baseline/conformance; do
-  mkdir -p "$OUT/$dir"
-  names=$(curl -fsSL "https://api.github.com/repos/uclouvain/openjpeg-data/contents/$dir" | python3 -c 'import json,sys; print("\n".join(e["name"] for e in json.load(sys.stdin) if e["type"]=="file"))')
-  for n in $names; do
-    [ -s "$OUT/$dir/$n" ] || curl -fsSL --retry 3 -o "$OUT/$dir/$n" "$BASE/$dir/$n"
+if [ ! -s "$OUT/input/conformance/p0_01.j2k" ]; then
+  tmp="$(mktemp -d)"
+  git clone -q --depth 1 --filter=blob:none --sparse https://github.com/uclouvain/openjpeg-data "$tmp"
+  git -C "$tmp" sparse-checkout set input/conformance baseline/conformance
+  for dir in input baseline; do
+    mkdir -p "$OUT/$dir"
+    cp -R "$tmp/$dir/conformance" "$OUT/$dir/"
   done
-done
+  rm -rf "$tmp"
+fi
 echo "ISO/IEC 15444-4 conformance files in $OUT"
 ls "$OUT/input/conformance" | wc -l
