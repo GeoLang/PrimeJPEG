@@ -76,8 +76,10 @@ const COLUMN: [u16; 4096] = {
 };
 
 /// [`COLUMN`] on a boundary of its size, so that a column's stream bits go into its address
-/// as one field.
-#[repr(C, align(8192))]
+/// as one field. Windows' linker takes no boundary above 4096, and the table reads the same
+/// from there.
+#[cfg_attr(not(windows), repr(C, align(8192)))]
+#[cfg_attr(windows, repr(C, align(4096)))]
 struct Columns([u16; 4096]);
 
 static COLUMNS: Columns = Columns(COLUMN);
