@@ -109,16 +109,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [parse, decode, render, api, io, roundtrip]
+        target: [parse, decode, render, api, io, roundtrip, capi, openjp2]
     runs-on: ubuntu-26.04
     env:
-      SECONDS_PER_TARGET: ${{ github.event_name == 'schedule' && 1800 || 60 }}
+      SECONDS_PER_TARGET: ${{ github.event_name == 'schedule' && 7200 || 60 }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-fuzz
+      # What earlier runs found stays, so each run starts where the last one stopped.
+      - uses: actions/cache/restore@v6
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-${{ matrix.target }}-
       - run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libopenjp2-tools
           scripts/make-fixtures.sh
@@ -126,6 +132,15 @@ jobs:
           fuzz/seed.sh
       - run: cargo fuzz run -O --target x86_64-unknown-linux-gnu ${{ matrix.target }} -- -max_total_time=$SECONDS_PER_TARGET -rss_limit_mb=2048 -timeout=10
         working-directory: fuzz
+      - name: Drop inputs that add no coverage
+        if: github.event_name == 'schedule'
+        run: cargo fuzz cmin -O --target x86_64-unknown-linux-gnu ${{ matrix.target }}
+        working-directory: fuzz
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-${{ matrix.target }}-${{ github.run_id }}
       - if: failure()
         uses: actions/upload-artifact@v7
         with:

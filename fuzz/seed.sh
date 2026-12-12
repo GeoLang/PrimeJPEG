@@ -6,7 +6,7 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 cargo build --release -q -p primejpeg-cli --manifest-path "$ROOT/Cargo.toml"
 P="$ROOT/target/release/primejpeg"
-targets="parse decode render api io roundtrip"
+targets="parse decode render api io roundtrip capi openjp2"
 for t in $targets; do mkdir -p "$C/$t"; done
 
 python3 - "$T" <<'PY'
@@ -31,6 +31,7 @@ for t in parse render; do cp "$C"/decode/* "$C/$t/"; done
 for f in "$C"/decode/*; do
   printf '\x00\x00\x01\x01\x08\x08\x01' | cat - "$f" > "$C/api/$(basename "$f")"
 done
+for t in capi openjp2; do cp "$C"/api/* "$C/$t/"; done
 
 i=0
 exts="tif png"
