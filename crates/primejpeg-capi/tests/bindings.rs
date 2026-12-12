@@ -3,16 +3,28 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn library() -> Option<PathBuf> {
+fn library() -> PathBuf {
     let name = format!(
         "{}primejpeg_capi{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     );
-    let exe = std::env::current_exe().ok()?;
-    exe.ancestors()
-        .flat_map(|a| [a.join(&name), a.join("deps").join(&name)])
-        .find(|p| p.exists())
+    let exe = std::env::current_exe().unwrap();
+    let candidates = exe.ancestors().flat_map(|a| {
+        let nested = std::fs::read_dir(a)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path().join("out").join(&name));
+        [a.join(&name), a.join("deps").join(&name)]
+            .into_iter()
+            .chain(nested)
+            .collect::<Vec<_>>()
+    });
+    candidates
+        .filter(|p| p.exists())
+        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+        .unwrap_or_else(|| panic!("{name} is built before its tests"))
 }
 
 fn has(tool: &str, arg: &str) -> bool {
@@ -45,7 +57,7 @@ fn passes(out: std::process::Output, what: &str) -> String {
 
 #[test]
 fn java_binding_round_trips() {
-    let Some(lib) = library() else { return };
+    let lib = library();
     if !has("javac", "-version") {
         return;
     }
@@ -73,7 +85,7 @@ fn java_binding_round_trips() {
 
 #[test]
 fn dotnet_bindings_round_trip_from_csharp_and_visual_basic() {
-    let Some(lib) = library() else { return };
+    let lib = library();
     if !has("dotnet", "--version") {
         return;
     }
@@ -111,7 +123,7 @@ fn include() -> PathBuf {
 // The Go and Swift bindings link the library by name, which is not set up for Windows here.
 #[test]
 fn go_binding_round_trips() {
-    let Some(lib) = library() else { return };
+    let lib = library();
     if cfg!(windows) || !has("go", "version") {
         return;
     }
@@ -129,7 +141,7 @@ fn go_binding_round_trips() {
 
 #[test]
 fn swift_binding_round_trips() {
-    let Some(lib) = library() else { return };
+    let lib = library();
     if cfg!(windows) || !has("swift", "--version") {
         return;
     }
