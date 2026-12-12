@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "primejpeg"
+version = "0.1.0"
+description = "JPEG 2000 and HTJ2K decoding and encoding"
+license = "AGPL-3.0-only"
+requires-python = ">=3.11"
+
+[tool.maturin]
+module-name = "primejpeg"

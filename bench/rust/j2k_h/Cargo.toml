@@ -1,0 +1,13 @@
+[package]
+name = "j2k_h"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+j2k = "=0.15.0"
+rayon = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1

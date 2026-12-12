@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.1.0
+
+First public release.
+
+- Decoding of JPEG 2000 Part 1, HTJ2K (Part 15) and Part 2 codestreams and JP2/JPX files.
+- Encoding of JPEG 2000 Part 1 and Part 2, lossless and lossy, with rate control by size,
+  slope, PSNR or ratio.
+- `libopenjp2`, a drop-in replacement for OpenJPEG 2.5's library.
+- The `primejpeg` command-line tool, and C, Python, Node.js, WebAssembly, Java, .NET, Go and Swift
+  bindings.

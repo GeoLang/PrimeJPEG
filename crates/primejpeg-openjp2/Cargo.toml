@@ -1,0 +1,18 @@
+[package]
+name = "primejpeg-openjp2"
+description = "OpenJPEG 2.5 compatible C library (libopenjp2) backed by PrimeJPEG"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "openjp2"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+primejpeg = { path = "../primejpeg" }
+
+[lints]
+workspace = true

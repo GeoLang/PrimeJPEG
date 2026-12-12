@@ -1,0 +1,22 @@
+[package]
+name = "primejpeg-cli"
+description = "Command line tool for PrimeJPEG"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+doc = false
+
+[[bin]]
+name = "primejpeg"
+path = "src/main.rs"
+doc = false
+
+[dependencies]
+primejpeg = { path = "../primejpeg" }
+
+[lints]
+workspace = true

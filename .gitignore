@@ -1,0 +1,17 @@
+target/
+/tests/fixtures/*.j2k
+/tests/fixtures/*.j2c
+/tests/fixtures/*.jp2
+/tests/fixtures/*.jph
+/tests/fixtures/*.pgm
+/tests/fixtures/*.ppm
+fuzz/target/
+fuzz/corpus/
+fuzz/artifacts/
+.DS_Store
+/tests/conformance/
+fuzz/Cargo.lock
+/crates/primejpeg-node/primejpeg.node
+/crates/primejpeg-node/node_modules/
+__pycache__/
+/web/pkg/

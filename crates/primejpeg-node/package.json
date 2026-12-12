@@ -1,0 +1,15 @@
+{
+  "name": "primejpeg",
+  "version": "0.1.0",
+  "description": "JPEG 2000 and HTJ2K decoding and encoding for Node.js",
+  "license": "AGPL-3.0-only",
+  "repository": "https://github.com/alam00000/PrimeJPEG",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts", "primejpeg.node"],
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/test.mjs"
+  }
+}
