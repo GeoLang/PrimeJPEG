@@ -1058,7 +1058,8 @@ fn settings_reports_and_block_stats() {
     ]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains("s wall") && err.contains("peak memory"),
+        // Peak memory is reported only where the system has `getrusage`.
+        err.contains("s wall") && (!cfg!(unix) || err.contains("peak memory")),
         "{err}"
     );
     ok(&[
