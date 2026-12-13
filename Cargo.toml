@@ -8,6 +8,9 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/alam00000/PrimeJPEG"
 rust-version = "1.89"
+readme = "README.md"
+keywords = ["jpeg2000", "htj2k", "j2k", "jp2", "codec"]
+categories = ["multimedia::images", "multimedia::encoding", "compression"]
 
 [profile.release]
 lto = true
