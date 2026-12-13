@@ -2,6 +2,68 @@
 //!
 //! [`Document::parse`] reads a raw codestream or a JP2/JPX file; [`Document::decode`] and
 //! [`Document::render`] return samples; [`encode::encode`] writes codestreams.
+//!
+//! # Decoding
+//!
+//! ```no_run
+//! use primejpeg::Document;
+//!
+//! let data = std::fs::read("picture.jp2")?;
+//! let doc = Document::parse(&data)?;
+//! let image = doc.decode(&data)?;
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! [`Document::parse`] skips damage it can decode around; [`Document::parse_strict`] fails on
+//! any.
+//!
+//! # Part of a picture
+//!
+//! [`api`] is the interface the C, Python, Node.js and WebAssembly bindings are built on. A
+//! [`api::View`] says what to decode and an [`api::Output`] how the samples are laid out;
+//! [`Document::pixels`] returns them as bytes.
+//!
+//! ```no_run
+//! use primejpeg::Document;
+//! use primejpeg::api::{Output, Region, View};
+//!
+//! let data = std::fs::read("picture.jp2")?;
+//! let doc = Document::parse(&data)?;
+//! let view = View {
+//!     reduce: 1, // half size
+//!     region: Some(Region { x: 0, y: 0, width: 1024, height: 1024 }),
+//!     ..View::default()
+//! };
+//! let out = Output { components: None, bits: 8, interleaved: true, colour: false };
+//! let pixels = doc.pixels(&data, &view, &out)?;
+//! println!("{} x {}, {} channels", pixels.width, pixels.height, pixels.channels);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Encoding
+//!
+//! ```
+//! use primejpeg::Document;
+//! use primejpeg::api::{EncodeSettings, Output, View, encode_image, image_from_samples};
+//!
+//! // 8-bit RGB, interleaved, one `i32` per sample.
+//! let samples: Vec<i32> = (0..64 * 64 * 3).map(|i| i % 256).collect();
+//! let image = image_from_samples(64, 64, 3, 8, false, true, &samples)?;
+//! let settings = EncodeSettings { lossless: true, ..EncodeSettings::default() };
+//! let bytes = encode_image(&image, &settings)?;
+//!
+//! let doc = Document::parse(&bytes)?;
+//! let out = Output { components: None, bits: 8, interleaved: true, colour: false };
+//! let pixels = doc.pixels(&bytes, &View::default(), &out)?;
+//! assert!(pixels.data.iter().zip(&samples).all(|(&a, &b)| a as i32 == b));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Threads and memory
+//!
+//! Work runs on a shared pool of one thread per core. [`set_threads`] sizes it,
+//! [`with_threads`] runs one call on a given number, and [`set_memory_limit`] caps what a
+//! single decode may allocate.
 
 #![warn(missing_docs)]
 #![cfg_attr(not(test), warn(clippy::print_stdout, clippy::print_stderr))]

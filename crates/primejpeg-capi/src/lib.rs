@@ -2,6 +2,7 @@
 //! row by row into the caller's memory; images are encoded from the caller's samples. Every call
 //! returns a status and leaves its message for `pj_last_error`; nothing unwinds into C.
 
+#![warn(missing_docs)]
 #![allow(clippy::missing_safety_doc)]
 
 use std::cell::RefCell;
@@ -16,23 +17,39 @@ use primejpeg::codestream::Progression;
 use primejpeg::io::Source;
 use primejpeg::{Document, Error, Threads, with_threads};
 
+/// The call succeeded.
 pub const PJ_OK: i32 = 0;
+/// A null pointer or a value out of range.
 pub const PJ_ERR_ARGUMENT: i32 = 1;
+/// A file could not be read, or a stream callback failed.
 pub const PJ_ERR_IO: i32 = 2;
+/// The data is damaged or is not JPEG 2000.
 pub const PJ_ERR_FORMAT: i32 = 3;
+/// The file or the request needs something that is not supported.
 pub const PJ_ERR_UNSUPPORTED: i32 = 4;
+/// The caller's buffer is too small.
 pub const PJ_ERR_BUFFER: i32 = 5;
+/// A fault inside the library.
 pub const PJ_ERR_INTERNAL: i32 = 6;
+/// The call needs more memory than the limit allows.
 pub const PJ_ERR_MEMORY: i32 = 7;
 
+/// Message level: damage that was decoded around.
 pub const PJ_MESSAGE_WARNING: i32 = 1;
+/// Message level: why a call failed.
 pub const PJ_MESSAGE_ERROR: i32 = 2;
 
+/// The encoder's own choice of progression order.
 pub const PJ_ORDER_DEFAULT: u8 = 255;
+/// Layer, resolution, component, position.
 pub const PJ_ORDER_LRCP: u8 = 0;
+/// Resolution, layer, component, position.
 pub const PJ_ORDER_RLCP: u8 = 1;
+/// Resolution, position, component, layer.
 pub const PJ_ORDER_RPCL: u8 = 2;
+/// Position, component, resolution, layer.
 pub const PJ_ORDER_PCRL: u8 = 3;
+/// Component, position, resolution, layer.
 pub const PJ_ORDER_CPRL: u8 = 4;
 
 const ORDERS: [Progression; 5] = [
@@ -43,12 +60,24 @@ const ORDERS: [Progression; 5] = [
     Progression::Cprl,
 ];
 
+/// Reads for `pj_open_stream`: given the stream's pointer, a buffer and its length, fills the
+/// buffer and returns the bytes read, 0 at the end, or a negative number on failure.
 pub type PjReadFn = Option<unsafe extern "C" fn(*mut c_void, *mut u8, usize) -> isize>;
+/// Moves the stream of `pj_open_stream` to an offset from its start; returns 0 on success.
 pub type PjSeekFn = Option<unsafe extern "C" fn(*mut c_void, u64) -> i32>;
+/// Takes a band of rows from `pj_decode_rows`: the caller's pointer, the samples and their length
+/// in bytes, the number of the band's first row, and the band's shape. Returning non-zero stops the
+/// decode.
 pub type PjRowsFn =
     Option<unsafe extern "C" fn(*mut c_void, *const u8, usize, u32, *const PjImage) -> i32>;
+/// Takes a warning or an error as it occurs: the handler's pointer, a `PJ_MESSAGE_*` level and the
+/// text.
 pub type PjMessageFn = Option<unsafe extern "C" fn(*mut c_void, i32, *const c_char)>;
+/// The job a `PjSpawnFn` is given to run.
 pub type PjRunFn = Option<unsafe extern "C" fn(*mut c_void)>;
+/// Starts a worker thread for `pj_set_spawner`: given the spawner's pointer, a function and its
+/// argument, it calls the function with the argument on a thread of its own and keeps the thread
+/// until the call returns.
 pub type PjSpawnFn = Option<unsafe extern "C" fn(*mut c_void, PjRunFn, *mut c_void)>;
 
 #[derive(Clone, Copy)]
@@ -82,96 +111,161 @@ fn message(level: i32, text: &str) {
     }
 }
 
+/// An open file, made by `pj_open_memory`, `pj_open_path` or `pj_open_stream` and freed by
+/// `pj_close`.
 #[derive(Debug)]
 pub struct PjDocument {
     data: Source,
     doc: Document,
 }
 
+/// What `pj_get_info` reports about a file.
 #[repr(C)]
 #[derive(Debug)]
 pub struct PjInfo {
+    /// Image width.
     pub width: u32,
+    /// Image height.
     pub height: u32,
+    /// Image origin on the reference grid.
     pub x0: u32,
+    /// Image origin on the reference grid.
     pub y0: u32,
+    /// Components.
     pub num_components: u32,
+    /// Nominal tile width.
     pub tile_width: u32,
+    /// Nominal tile height.
     pub tile_height: u32,
+    /// Tile columns.
     pub tiles_across: u32,
+    /// Tile rows.
     pub tiles_down: u32,
+    /// Decomposition levels in COD.
     pub levels: u32,
+    /// Quality layers.
     pub layers: u32,
+    /// Progression order in COD, a `PJ_ORDER_*` value.
     pub progression: u8,
+    /// Reversible 5/3 wavelet.
     pub reversible: bool,
+    /// HT code-blocks.
     pub ht: bool,
+    /// The codestream is inside a JP2 or JPX file.
     pub is_jp2: bool,
+    /// Capabilities (`Rsiz`).
     pub rsiz: u16,
+    /// Tile-parts in the codestream.
     pub tile_parts: u32,
+    /// Codestreams in the file.
     pub codestreams: u32,
 }
 
+/// One marker segment of the codestream, from `pj_get_markers`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct PjMarker {
+    /// Marker code, such as 0xFF52 for COD.
     pub code: u16,
+    /// Tile the segment belongs to; -1 in the main header.
     pub tile: i32,
+    /// Bytes from the start of the codestream to the marker.
     pub offset: u64,
+    /// The segment's length field; 0 for a marker that has none.
     pub length: u32,
 }
 
+/// Size and sample format of one component, from `pj_get_component`.
 #[repr(C)]
 #[derive(Debug)]
 pub struct PjComponentInfo {
+    /// Width in samples.
     pub width: u32,
+    /// Height in samples.
     pub height: u32,
+    /// Bits per sample.
     pub precision: u8,
+    /// Samples are signed.
     pub is_signed: bool,
+    /// Horizontal sub-sampling.
     pub dx: u8,
+    /// Vertical sub-sampling.
     pub dy: u8,
 }
 
+/// What `pj_decode` returns and in what layout. Fill it with `pj_decode_options_default` first.
 #[repr(C)]
 #[derive(Debug)]
 pub struct PjDecodeOptions {
+    /// Highest resolutions discarded; each halves the size.
     pub reduce: u32,
+    /// Quality layers kept; 0 keeps all.
     pub max_layers: u32,
+    /// Left edge of the area to decode, in full-resolution pixels.
     pub region_x: u32,
+    /// Top edge of the area to decode.
     pub region_y: u32,
+    /// Width of the area; 0 decodes the whole image.
     pub region_width: u32,
+    /// Height of the area; 0 decodes the whole image.
     pub region_height: u32,
+    /// Components to return, in output order; null returns all.
     pub components: *const u32,
+    /// Entries in `components`.
     pub num_components: u32,
+    /// Bits per output sample, 8 or 16.
     pub bits: u8,
+    /// Interleave channels per pixel instead of writing planes.
     pub interleaved: bool,
+    /// Render RGBA through the file's colour specification instead of raw components.
     pub colour: bool,
+    /// Decode this tile alone, in place of the area; -1 for none.
     pub tile: i32,
 }
 
+/// How `pj_encode` writes. Fill it with `pj_encode_options_default` first.
 #[repr(C)]
 #[derive(Debug)]
 pub struct PjEncodeOptions {
+    /// Reversible coding with a final lossless layer.
     pub lossless: bool,
+    /// Layer rates in bits per pixel; null for none.
     pub rates: *const f64,
+    /// Entries in `rates`.
     pub num_rates: u32,
+    /// Irreversible quality from 0 to 100; negative for none.
     pub quality: f64,
+    /// Quality layers, at most 65535.
     pub layers: u32,
+    /// Decomposition levels; negative for the default.
     pub levels: i32,
+    /// Tile width; 0 for one tile.
     pub tile_width: u32,
+    /// Tile height; 0 for one tile.
     pub tile_height: u32,
+    /// Progression order, a `PJ_ORDER_*` value.
     pub order: u8,
+    /// HT code-blocks.
     pub ht: bool,
+    /// Profile name, as for `primejpeg encode --profile`; null for none.
     pub profile: *const c_char,
+    /// Wrap the codestream in a JP2 file.
     pub jp2: bool,
+    /// Worker threads; 0 for the default.
     pub threads: u32,
 }
 
+/// Shape of decoded samples.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct PjImage {
+    /// Width of the first channel.
     pub width: u32,
+    /// Height of the first channel; in `pj_decode_rows`, the rows in the band.
     pub height: u32,
+    /// Channel count.
     pub channels: u32,
+    /// Bits per sample, 8 or 16.
     pub bits: u8,
 }
 
@@ -240,31 +334,41 @@ unsafe fn put<T>(p: *mut T, v: T) -> Status {
     }
 }
 
+/// The message of the calling thread's last failed call, or an empty string. It is valid until
+/// that thread's next call.
 #[unsafe(no_mangle)]
 pub extern "C" fn pj_last_error() -> *const c_char {
     LAST_ERROR.with(|e| e.borrow().as_ptr())
 }
 
+/// The library's version, such as `0.1.0`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pj_version() -> *const c_char {
     concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast()
 }
 
+/// Makes files opened from now on fail on damage instead of decoding around it.
 #[unsafe(no_mangle)]
 pub extern "C" fn pj_set_strict(strict: bool) {
     STRICT.store(strict, Ordering::Relaxed);
 }
 
+/// Makes files opened from now on run the irreversible (9/7) wavelet in 64-bit rather than 32-bit
+/// floating point.
 #[unsafe(no_mangle)]
 pub extern "C" fn pj_set_exact(exact: bool) {
     EXACT.store(exact, Ordering::Relaxed);
 }
 
+/// Makes files opened from now on run the irreversible wavelet in floating point throughout, where
+/// shallow samples would else use 16-bit fixed point.
 #[unsafe(no_mangle)]
 pub extern "C" fn pj_set_precise(precise: bool) {
     PRECISE.store(precise, Ordering::Relaxed);
 }
 
+/// Sets the worker thread count: 1 runs every call on the calling thread, 0 leaves one per core.
+/// A count above 1 takes effect only before the first parallel call.
 #[unsafe(no_mangle)]
 pub extern "C" fn pj_set_threads(threads: u32) {
     SERIAL.store(threads == 1, Ordering::Relaxed);
@@ -279,6 +383,8 @@ unsafe extern "C" fn run_job(job: *mut c_void) {
     job();
 }
 
+/// Starts worker threads through `spawn`, for hosts that must create threads themselves. Only
+/// effective before the first parallel call.
 #[unsafe(no_mangle)]
 pub extern "C" fn pj_set_spawner(spawn: PjSpawnFn, user: *mut c_void) {
     let (Some(spawn), user) = (spawn, User(user)) else {
@@ -291,6 +397,8 @@ pub extern "C" fn pj_set_spawner(spawn: PjSpawnFn, user: *mut c_void) {
     });
 }
 
+/// Sends warnings and errors to `handler` as they occur; null removes it. The handler may be
+/// called from any thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn pj_set_message_handler(handler: PjMessageFn, user: *mut c_void) {
     *HANDLER.lock().unwrap_or_else(|e| e.into_inner()) = (handler, user as usize);
@@ -316,6 +424,8 @@ unsafe fn open(data: Source, out: *mut *mut PjDocument) -> Status {
     unsafe { put(out, Box::into_raw(Box::new(PjDocument { data, doc }))) }
 }
 
+/// Opens a codestream or a JP2/JPX file held in memory. The bytes are copied, so `data` may be
+/// freed once the call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pj_open_memory(
     data: *const u8,
@@ -334,6 +444,7 @@ pub unsafe extern "C" fn pj_open_memory(
     })
 }
 
+/// Opens the file at `path`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pj_open_path(path: *const c_char, out: *mut *mut PjDocument) -> i32 {
     guard(|| {
@@ -350,6 +461,8 @@ pub unsafe extern "C" fn pj_open_path(path: *const c_char, out: *mut *mut PjDocu
     })
 }
 
+/// Opens a file read through callbacks. The whole stream is read before the call returns; `seek`
+/// may be null for a stream already at its start.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pj_open_stream(
     read: PjReadFn,
@@ -386,6 +499,7 @@ pub unsafe extern "C" fn pj_open_stream(
     })
 }
 
+/// Frees a document; null is ignored.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pj_close(doc: *mut PjDocument) {
     if !doc.is_null() {
@@ -394,6 +508,7 @@ pub unsafe extern "C" fn pj_close(doc: *mut PjDocument) {
     }
 }
 
+/// Writes the file's size, tiling and coding parameters to `out`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pj_get_info(doc: *const PjDocument, out: *mut PjInfo) -> i32 {
     guard(|| {
@@ -425,6 +540,7 @@ pub unsafe extern "C" fn pj_get_info(doc: *const PjDocument, out: *mut PjInfo) -
     })
 }
 
+/// Writes the size and sample format of component `index` to `out`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pj_get_component(
     doc: *const PjDocument,
@@ -452,6 +568,8 @@ pub unsafe extern "C" fn pj_get_component(
     })
 }
 
+/// Writes the defaults to `out`: the whole image at full resolution, every component, 8 bits,
+/// interleaved.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pj_decode_options_default(out: *mut PjDecodeOptions) {
     let defaults = PjDecodeOptions {
@@ -472,6 +590,8 @@ pub unsafe extern "C" fn pj_decode_options_default(out: *mut PjDecodeOptions) {
     let _ = unsafe { put(out, defaults) };
 }
 
+/// Writes the defaults to `out`: lossless unless a rate or a quality is set, one layer, one tile,
+/// a raw codestream.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pj_encode_options_default(out: *mut PjEncodeOptions) {
     let defaults = PjEncodeOptions {
@@ -568,6 +688,8 @@ fn shape(d: &PjDocument, view: &View, out: &Output) -> Result<(PjImage, usize), 
     Ok((image, bytes))
 }
 
+/// Reports the shape and the byte count `pj_decode` produces for these options. Either of `image`
+/// and `bytes` may be null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pj_decode_size(
     doc: *const PjDocument,
@@ -593,6 +715,8 @@ pub unsafe extern "C" fn pj_decode_size(
     })
 }
 
+/// Decodes into `out`, which must hold the bytes `pj_decode_size` reports; 16-bit samples are
+/// native-endian. `image`, unless null, receives the shape.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pj_decode(
     doc: *const PjDocument,
@@ -630,6 +754,8 @@ pub unsafe extern "C" fn pj_decode(
     })
 }
 
+/// Decodes in bands of rows from the top down, handing each to `rows`, so the whole picture is
+/// never held at once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pj_decode_rows(
     doc: *const PjDocument,
@@ -738,6 +864,8 @@ fn markers(cs: &[u8]) -> Vec<PjMarker> {
     out
 }
 
+/// Lists the marker segments of the codestream: up to `capacity` entries go to `out` and the full
+/// count to `count`. A null `out` gives the count alone.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pj_get_markers(
     doc: *const PjDocument,
@@ -807,6 +935,9 @@ unsafe fn settings(o: &PjEncodeOptions) -> Result<EncodeSettings, i32> {
     })
 }
 
+/// Encodes samples of `bits` (8 or 16, native-endian) each, of which `precision` are significant;
+/// 0 means all of them. A null `options` takes the defaults. The file is written to `out` and
+/// `out_len`, and is freed with `pj_buffer_free`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pj_encode(
     samples: *const u8,
@@ -894,6 +1025,7 @@ pub unsafe extern "C" fn pj_encode(
     })
 }
 
+/// Frees a buffer from `pj_encode`; `len` is the length it gave.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pj_buffer_free(data: *mut u8, len: usize) {
     if !data.is_null() {
