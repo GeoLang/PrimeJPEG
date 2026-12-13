@@ -5,9 +5,14 @@ build-backend = "maturin"
 [project]
 name = "primejpeg"
 version = "0.1.0"
-description = "JPEG 2000 and HTJ2K decoding and encoding"
+description = "The fastest open-source JPEG 2000 codec, with HTJ2K decoding"
+readme = "README.md"
+keywords = ["jpeg2000", "htj2k", "j2k", "jp2", "codec"]
 license = "MIT OR Apache-2.0"
 requires-python = ">=3.11"
+
+[project.urls]
+Repository = "https://github.com/alam00000/PrimeJPEG"
 
 [tool.maturin]
 module-name = "primejpeg"

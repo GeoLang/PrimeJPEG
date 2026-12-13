@@ -1,4 +1,5 @@
-// Package primejpeg reads and writes JPEG 2000 and HTJ2K files through PrimeJPEG's C library.
+// Package primejpeg reads and writes JPEG 2000 and HTJ2K files with PrimeJPEG, the fastest
+// open-source JPEG 2000 codec, through its C library.
 //
 // The compiler must find primejpeg.h and the linker libprimejpeg_capi: install both, or point
 // CGO_CFLAGS=-I... and CGO_LDFLAGS=-L... at them.

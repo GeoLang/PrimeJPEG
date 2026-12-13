@@ -1,7 +1,7 @@
 {
   "name": "primejpeg",
   "version": "0.1.0",
-  "description": "JPEG 2000 and HTJ2K decoding and encoding for Node.js",
+  "description": "The fastest open-source JPEG 2000 codec, with HTJ2K decoding, for Node.js",
   "license": "MIT OR Apache-2.0",
   "repository": "https://github.com/alam00000/PrimeJPEG",
   "main": "index.js",

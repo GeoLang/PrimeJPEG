@@ -1,6 +1,6 @@
 [package]
 name = "primejpeg"
-description = "JPEG 2000 and HTJ2K codec"
+description = "The fastest open-source JPEG 2000 codec, with HTJ2K decoding"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

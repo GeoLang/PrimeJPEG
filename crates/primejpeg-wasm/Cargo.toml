@@ -1,6 +1,6 @@
 [package]
 name = "primejpeg-wasm"
-description = "WebAssembly bindings for PrimeJPEG"
+description = "The fastest open-source JPEG 2000 codec, with HTJ2K decoding, as WebAssembly"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
