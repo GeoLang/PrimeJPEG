@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+- The Node.js package ships prebuilt binaries, and each release carries the command-line tool
+  and the C library for Linux, macOS and Windows.
+- Examples on the crate's front page, and a description for every item of the C API and in
+  `primejpeg.h`.
+
 ## 0.1.0
 
 First public release.

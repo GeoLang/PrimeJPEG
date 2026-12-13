@@ -1,25 +1,31 @@
 name: release
-# A v* tag builds and publishes everything: the Python wheels to PyPI as its trusted publisher, the
-# WebAssembly and Node.js packages to npm with the NPM_TOKEN secret, and the command-line tool and
-# C library to the tag's GitHub release. Run by hand it only builds, unless given a tag, and then
-# it publishes the Node.js package and the release files alone.
+# A v* tag builds and publishes everything: the crates to crates.io with the CARGO_REGISTRY_TOKEN
+# secret, the Python wheels to PyPI as its trusted publisher, the WebAssembly and Node.js packages
+# to npm with the NPM_TOKEN secret, and the command-line tool and C library to the tag's GitHub
+# release. Run by hand it only builds.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: An existing tag to publish the Node.js package and the release files for
-        default: ""
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
-  TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag }}
+  TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
 
 jobs:
+  crates:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo publish -p primejpeg -p primejpeg-cli -p primejpeg-capi -p primejpeg-openjp2
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
   wheels:
     strategy:
       fail-fast: false
@@ -89,7 +95,7 @@ jobs:
           registry-url: https://registry.npmjs.org
       - name: Publish to npm
         if: startsWith(github.ref, 'refs/tags/v')
-        run: npm publish crates/primejpeg-wasm/pkg --access public
+        run: npm publish ./crates/primejpeg-wasm/pkg --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -169,14 +175,14 @@ jobs:
           ls -l crates/primejpeg-node/prebuilds
           node -e "if (typeof require('./crates/primejpeg-node').decode !== 'function') process.exit(1)"
       - name: Publish to npm
-        if: env.TAG != ''
-        run: npm publish crates/primejpeg-node --access public
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: npm publish ./crates/primejpeg-node --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   github-release:
     needs: native
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-26.04
     permissions:
       contents: write
