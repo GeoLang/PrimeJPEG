@@ -1,6 +1,64 @@
 //! The C API. A document is opened from memory, a path or a stream and decoded whole, by area or
 //! row by row into the caller's memory; images are encoded from the caller's samples. Every call
 //! returns a status and leaves its message for `pj_last_error`; nothing unwinds into C.
+//!
+//! This crate is for C and C++ programs and the bindings built on them; Rust programs use the
+//! `primejpeg` crate.
+//!
+//! # Getting the library
+//!
+//! Each [release](https://github.com/alam00000/PrimeJPEG/releases) has the shared and static
+//! library and `primejpeg.h` for Linux, macOS and Windows. To build it from a clone of the
+//! repository:
+//!
+//! ```sh
+//! cargo build --release -p primejpeg-capi
+//! ```
+//!
+//! That leaves `libprimejpeg_capi` in `target/release`; the header is
+//! `crates/primejpeg-capi/include/primejpeg.h`, and `examples/decode.c` beside it is a whole
+//! decoder.
+//!
+//! # Decoding
+//!
+//! ```c
+//! #include "primejpeg.h"
+//!
+//! pj_document *doc = NULL;
+//! if (pj_open_path("picture.jp2", &doc) != PJ_OK) {
+//!     fprintf(stderr, "%s\n", pj_last_error());
+//!     return 1;
+//! }
+//!
+//! pj_decode_options opts;
+//! pj_decode_options_default(&opts);
+//!
+//! pj_image image;
+//! size_t size = 0;
+//! pj_decode_size(doc, &opts, &image, &size);
+//! uint8_t *pixels = malloc(size);
+//! pj_decode(doc, &opts, pixels, size, &image);
+//! pj_close(doc);
+//! ```
+//!
+//! [`pj_open_memory`] and [`pj_open_stream`] open from a buffer and from callbacks.
+//! [`PjDecodeOptions`] picks a resolution, an area, components and the sample layout, and
+//! [`pj_decode_rows`] hands over a picture too large to hold a band of rows at a time.
+//!
+//! # Encoding
+//!
+//! ```c
+//! pj_encode_options opts;
+//! pj_encode_options_default(&opts);
+//! opts.lossless = true;
+//!
+//! uint8_t *out = NULL;
+//! size_t out_len = 0;
+//! /* 8-bit RGB, interleaved */
+//! pj_encode(samples, samples_len, width, height, 3, 8, 8, false, true, &opts, &out, &out_len);
+//! /* ... write out ... */
+//! pj_buffer_free(out, out_len);
+//! ```
 
 #![warn(missing_docs)]
 #![allow(clippy::missing_safety_doc)]

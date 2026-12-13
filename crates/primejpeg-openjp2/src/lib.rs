@@ -1,4 +1,24 @@
 //! OpenJPEG 2.5 C API (`openjpeg.h`) on top of PrimeJPEG, for linking in place of libopenjp2.
+//!
+//! The library this crate builds has OpenJPEG's `opj_*` symbols and its file name
+//! (`libopenjp2.so.7` on Linux), so a program linked against OpenJPEG loads it and runs on
+//! PrimeJPEG without a rebuild. The functions and structs here are OpenJPEG's own, and
+//! [its documentation](https://www.openjpeg.org/doxygen/openjpeg_8h.html) describes them.
+//!
+//! # Installing it
+//!
+//! From a clone of [the repository](https://github.com/alam00000/PrimeJPEG):
+//!
+//! ```sh
+//! scripts/install-openjp2.sh /usr/local
+//! ```
+//!
+//! This builds the library and installs it under the prefix, laid out as OpenJPEG lays itself
+//! out, with `libopenjp2.pc` and `OpenJPEGConfig.cmake` beside it, so programs that find
+//! OpenJPEG through `pkg-config` or CMake find it the same way. `DESTDIR` is honoured, for
+//! packaging.
+//!
+//! To go back to OpenJPEG, reinstall OpenJPEG's package.
 
 #![allow(clippy::missing_safety_doc)]
 

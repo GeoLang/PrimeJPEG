@@ -1,5 +1,58 @@
 //! The `primejpeg` command: its arguments, and the info, decode and encode commands. Whole-folder
 //! runs are in a module of their own.
+//!
+//! This crate is the command-line tool; the library is the `primejpeg` crate.
+//!
+//! ```sh
+//! cargo install primejpeg-cli
+//! ```
+//!
+//! # Commands
+//!
+//! ```sh
+//! primejpeg info picture.jp2
+//! primejpeg decode picture.jp2 picture.png
+//! primejpeg encode picture.ppm picture.jp2 --lossless
+//! ```
+//!
+//! `info` prints what a file holds: its size, tiles, components, layers, progression order and
+//! wavelet. `decode` writes TIFF, PNG, BMP, TGA, PNM, PAM, PFM, PGX, YUV or raw, and `encode`
+//! reads those and JPEG and writes a codestream (`.j2k`) or a JP2 file. Run `primejpeg` with no
+//! arguments for every flag.
+//!
+//! # Part of a picture
+//!
+//! ```sh
+//! primejpeg decode big.jp2 part.png --region 4096,4096,1024,1024 --reduce 2
+//! primejpeg decode big.jp2 small.png --size 800x600
+//! ```
+//!
+//! `--region X,Y,W,H` is in full-resolution pixels, `--reduce N` discards the N highest
+//! resolutions, `--layers N` keeps the first N quality layers, and `--size WxH` picks the
+//! smallest resolution at least that large.
+//!
+//! # Encoding
+//!
+//! ```sh
+//! primejpeg encode picture.tif picture.jp2 --lossless
+//! primejpeg encode picture.ppm picture.jp2 --rate 1,0.5 --order RPCL --tiles 512x512
+//! ```
+//!
+//! # Whole folders
+//!
+//! ```sh
+//! primejpeg decode --in-dir scans --out-dir pngs --format png
+//! primejpeg encode --in-dir tiffs --out-dir jp2 --format jp2 --lossless
+//! ```
+//!
+//! Files are processed in parallel within an estimate of the memory they need, 2048 MiB unless
+//! `--memory MiB` says otherwise. The exit code is 1 if any file fails.
+//!
+//! # Flags every command takes
+//!
+//! `--threads N` sets the worker threads, as the `PRIMEJPEG_THREADS` environment variable does;
+//! `--strict` fails on a damaged file instead of decoding what can be recovered; `--quiet`
+//! prints less.
 
 mod batch;
 #[cfg(target_vendor = "apple")]
