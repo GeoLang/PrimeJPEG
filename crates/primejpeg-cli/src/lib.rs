@@ -48,11 +48,11 @@
 //! Files are processed in parallel within an estimate of the memory they need, 2048 MiB unless
 //! `--memory MiB` says otherwise. The exit code is 1 if any file fails.
 //!
-//! # Flags every command takes
+//! # Threads and damaged files
 //!
-//! `--threads N` sets the worker threads, as the `PRIMEJPEG_THREADS` environment variable does;
-//! `--strict` fails on a damaged file instead of decoding what can be recovered; `--quiet`
-//! prints less.
+//! `--threads N` sets the worker threads of `decode` and `encode`, as the `PRIMEJPEG_THREADS`
+//! environment variable does. `decode` also takes `--strict`, to fail on a damaged file instead
+//! of decoding what can be recovered, `--memory MiB`, the most it may allocate, and `--quiet`.
 
 mod batch;
 #[cfg(target_vendor = "apple")]
