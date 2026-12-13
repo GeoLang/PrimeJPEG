@@ -1,16 +1,23 @@
 name: release
-# A v* tag builds the Python wheels and the WebAssembly package and publishes them: to PyPI as
-# its trusted publisher, and to npm with the NPM_TOKEN secret. Run by hand, it only builds.
+# A v* tag builds and publishes everything: the Python wheels to PyPI as its trusted publisher, the
+# WebAssembly and Node.js packages to npm with the NPM_TOKEN secret, and the command-line tool and
+# C library to the tag's GitHub release. Run by hand it only builds, unless given a tag, and then
+# it publishes the Node.js package and the release files alone.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag to publish the Node.js package and the release files for
+        default: ""
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag }}
 
 jobs:
   wheels:
@@ -85,3 +92,104 @@ jobs:
         run: npm publish crates/primejpeg-wasm/pkg --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  # The command-line tool, the C library and the Node.js addon, for each platform. The Linux
+  # ones are built on glibc 2.28, so they run on any distribution that Node.js 18 does.
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-26.04, container: "quay.io/pypa/manylinux_2_28_x86_64", target: x86_64-unknown-linux-gnu, node: linux-x64 }
+          - { os: ubuntu-26.04-arm, container: "quay.io/pypa/manylinux_2_28_aarch64", target: aarch64-unknown-linux-gnu, node: linux-arm64 }
+          - { os: macos-26, target: aarch64-apple-darwin, node: darwin-arm64 }
+          - { os: macos-26, target: x86_64-apple-darwin, node: darwin-x64 }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc, node: win32-x64 }
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --target ${{ matrix.target }} -p primejpeg-cli -p primejpeg-capi -p primejpeg-node
+      - name: Package
+        shell: bash
+        run: |
+          out=target/${{ matrix.target }}/release
+          name=primejpeg-${TAG:-dev}-${{ matrix.target }}
+          mkdir -p prebuilds $name/bin $name/lib $name/include
+          cp crates/primejpeg-capi/include/primejpeg.h $name/include/
+          cp LICENSE-MIT LICENSE-APACHE $name/
+          case ${{ matrix.target }} in
+            *windows*)
+              cp $out/primejpeg_node.dll prebuilds/${{ matrix.node }}.node
+              cp $out/primejpeg.exe $out/primejpeg_capi.dll $name/bin/
+              cp $out/primejpeg_capi.dll.lib $out/primejpeg_capi.lib $name/lib/
+              7z a $name.zip $name ;;
+            *apple*)
+              cp $out/libprimejpeg_node.dylib prebuilds/${{ matrix.node }}.node
+              cp $out/primejpeg $name/bin/
+              cp $out/libprimejpeg_capi.dylib $out/libprimejpeg_capi.a $name/lib/
+              tar czf $name.tar.gz $name ;;
+            *)
+              cp $out/libprimejpeg_node.so prebuilds/${{ matrix.node }}.node
+              cp $out/primejpeg $name/bin/
+              cp $out/libprimejpeg_capi.so $out/libprimejpeg_capi.a $name/lib/
+              tar czf $name.tar.gz $name ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        with:
+          name: prebuild-${{ matrix.node }}
+          path: prebuilds
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-${{ matrix.target }}
+          path: |
+            primejpeg-*.tar.gz
+            primejpeg-*.zip
+
+  node:
+    needs: native
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: prebuild-*
+          merge-multiple: true
+          path: crates/primejpeg-node/prebuilds
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+      - name: The package loads its own build
+        run: |
+          cp LICENSE-MIT LICENSE-APACHE crates/primejpeg-node/
+          ls -l crates/primejpeg-node/prebuilds
+          node -e "if (typeof require('./crates/primejpeg-node').decode !== 'function') process.exit(1)"
+      - name: Publish to npm
+        if: env.TAG != ''
+        run: npm publish crates/primejpeg-node --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  github-release:
+    needs: native
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: dist
+      - name: Attach the builds to the release
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag
+          gh release upload "$TAG" dist/* --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

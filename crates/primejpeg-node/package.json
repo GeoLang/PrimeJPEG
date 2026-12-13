@@ -6,7 +6,7 @@
   "repository": "https://github.com/alam00000/PrimeJPEG",
   "main": "index.js",
   "types": "index.d.ts",
-  "files": ["index.js", "index.d.ts", "primejpeg.node"],
+  "files": ["index.js", "index.d.ts", "prebuilds", "LICENSE-MIT", "LICENSE-APACHE"],
   "engines": { "node": ">=18" },
   "scripts": {
     "build": "node build.mjs",
