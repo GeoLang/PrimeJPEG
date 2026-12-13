@@ -6,6 +6,77 @@ use primejpeg::Document;
 use primejpeg::api::{self, EncodeSettings, Output, Region, View};
 use wasm_bindgen::prelude::*;
 
+/// Threads for a build with shared memory (`+atomics`): web workers that take the pool's work.
+#[cfg(target_feature = "atomics")]
+mod pool {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Mutex, OnceLock, mpsc};
+
+    use js_sys::Promise;
+    use wasm_bindgen::prelude::*;
+
+    type Job = Box<dyn FnOnce() + Send>;
+
+    static QUEUE: OnceLock<Mutex<mpsc::Receiver<Job>>> = OnceLock::new();
+    // Threads asked for (0 before the first call), and threads running.
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    static COUNT: AtomicUsize = AtomicUsize::new(1);
+
+    #[wasm_bindgen(module = "/src/threads.js")]
+    extern "C" {
+        #[wasm_bindgen(js_name = startWorkers)]
+        fn start_workers(
+            module: JsValue,
+            memory: JsValue,
+            count: Option<u32>,
+            ready: JsValue,
+        ) -> Promise;
+    }
+
+    pub(crate) fn start(count: Option<u32>) -> Promise {
+        // The pool is made once; a later call learns what the first one got.
+        if ASKED.swap(1, Ordering::SeqCst) != 0 {
+            return Promise::resolve(&JsValue::from(COUNT.load(Ordering::SeqCst) as u32));
+        }
+        let ready = Closure::once_into_js(|n: u32| {
+            let (jobs, queue) = mpsc::channel::<Job>();
+            if QUEUE.set(Mutex::new(queue)).is_ok() {
+                COUNT.store(n as usize, Ordering::SeqCst);
+                primejpeg::set_threads(n as usize);
+                primejpeg::set_spawner(move |job| drop(jobs.send(job)));
+            }
+        });
+        start_workers(wasm_bindgen::module(), wasm_bindgen::memory(), count, ready)
+    }
+
+    /// The body of a pool thread: runs what the pool sends until the pool is gone.
+    #[wasm_bindgen(js_name = runWorker)]
+    pub fn run_worker() {
+        let Some(queue) = QUEUE.get() else { return };
+        loop {
+            let job = queue.lock().unwrap_or_else(|e| e.into_inner()).recv();
+            match job {
+                Ok(job) => job(),
+                Err(_) => return,
+            }
+        }
+    }
+}
+
+/// Starts threads for decoding, `count` of them or one per core, and resolves to the number
+/// in use. That is 1, with everything on the calling thread as before, unless this is a build
+/// with shared memory, called from a worker of a cross-origin isolated page.
+#[wasm_bindgen(js_name = initThreads)]
+pub fn init_threads(count: Option<u32>) -> js_sys::Promise {
+    #[cfg(target_feature = "atomics")]
+    return pool::start(count);
+    #[cfg(not(target_feature = "atomics"))]
+    {
+        let _ = count;
+        js_sys::Promise::resolve(&JsValue::from(1))
+    }
+}
+
 fn err(e: primejpeg::Error) -> JsError {
     JsError::new(&e.to_string())
 }

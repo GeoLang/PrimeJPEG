@@ -253,10 +253,13 @@ thread_local! {
 }
 
 fn serial<R: Send>(f: impl FnOnce() -> R + Send) -> R {
-    if cfg!(target_family = "wasm") {
-        return f();
-    }
     let outer = SERIAL.replace(true);
+    // WebAssembly cannot start a pool of its own for this; the flag alone keeps `f` here.
+    if cfg!(target_family = "wasm") {
+        let r = f();
+        SERIAL.set(outer);
+        return r;
+    }
     let home = rayon::current_thread_index().is_none() || alone();
     let pool = if home { &ALONE } else { &ONE };
     let r = pool.with(|p| p.as_ref().expect("thread pool").install(f));
@@ -269,8 +272,15 @@ fn alone() -> bool {
 }
 
 fn inside() -> bool {
-    cfg!(target_family = "wasm")
-        || rayon::current_thread_index().is_some() && (SERIAL.get() || !alone())
+    // WebAssembly has only the threads its host gives it through `set_spawner`; with none,
+    // everything runs on the calling thread.
+    // Whether this is one of the pool's threads is asked of the pool: without threads rayon
+    // makes the first thread that uses it a worker of its own, global pool, for good.
+    if cfg!(target_family = "wasm") {
+        let pooled = || matches!(POOL.get(), Some(Some(p)) if p.current_thread_index().is_some());
+        return SPAWN.get().is_none() || SERIAL.get() || pooled();
+    }
+    rayon::current_thread_index().is_some() && (SERIAL.get() || !alone())
 }
 
 type Spawn = Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
@@ -287,6 +297,13 @@ pub(crate) fn parallel_with<R: Send>(threads: Option<usize>, f: impl FnOnce() ->
     thread_local! {
         static POOLS: std::cell::RefCell<Vec<(usize, std::sync::Arc<rayon::ThreadPool>)>> =
             const { std::cell::RefCell::new(Vec::new()) };
+    }
+    // WebAssembly has the shared pool or the calling thread, and no pools of other sizes.
+    if cfg!(target_family = "wasm") {
+        return match threads {
+            Some(1) => serial(f),
+            _ => parallel(f),
+        };
     }
     if !inside()
         && let Some(n) = threads
@@ -313,13 +330,14 @@ pub(crate) fn parallel_with<R: Send>(threads: Option<usize>, f: impl FnOnce() ->
     parallel(f)
 }
 
+// No pool for one thread: the caller is that thread, and starting another to hand the work
+// to would only add the time that takes.
+static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+
 pub(crate) fn parallel<R: Send>(f: impl FnOnce() -> R + Send) -> R {
     if inside() {
         return f();
     }
-    // No pool for one thread: the caller is that thread, and starting another to hand the
-    // work to would only add the time that takes.
-    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
     let pool = POOL.get_or_init(|| {
         let n = match THREADS.load(Ordering::Relaxed) {
             usize::MAX => std::env::var("PRIMEJPEG_THREADS")

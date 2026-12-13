@@ -1,0 +1,23 @@
+{
+  "name": "primejpeg-wasm",
+  "type": "module",
+  "description": "The fastest open-source JPEG 2000 codec, with HTJ2K decoding, as WebAssembly",
+  "version": "0.0.0",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alam00000/PrimeJPEG"
+  },
+  "keywords": ["jpeg2000", "jp2", "j2k", "htj2k", "wasm"],
+  "files": [
+    "primejpeg_wasm.js",
+    "primejpeg_wasm.d.ts",
+    "plain",
+    "threads"
+  ],
+  "main": "primejpeg_wasm.js",
+  "types": "primejpeg_wasm.d.ts",
+  "sideEffects": [
+    "./threads/snippets/*"
+  ]
+}

@@ -26,7 +26,8 @@ const SPIN: std::time::Duration = std::time::Duration::from_micros(20);
 
 /// Looks for `found` to hold for `SPIN`, further apart each time; whether it came to.
 fn spin(found: impl Fn() -> bool) -> bool {
-    let start = std::time::Instant::now();
+    // WebAssembly has no clock to read; there a count of rounds stands in for the time.
+    let start = (!cfg!(target_family = "wasm")).then(std::time::Instant::now);
     let mut pause = 1;
     for round in 1u32.. {
         if found() {
@@ -36,7 +37,7 @@ fn spin(found: impl Fn() -> bool) -> bool {
             std::hint::spin_loop();
         }
         pause = (pause * 2).min(64);
-        if round % 8 == 0 && start.elapsed() >= SPIN {
+        if round % 8 == 0 && start.map_or(round >= 64, |s| s.elapsed() >= SPIN) {
             break;
         }
     }
