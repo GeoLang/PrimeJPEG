@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.3
+
+- The WebAssembly package decodes on threads: `initThreads()` starts a pool of web workers when
+  called from a worker of a cross-origin isolated page, and leaves everything on the calling
+  thread anywhere else. The package holds a build with threads and one without, and loads the
+  one the page can run.
+
 ## 0.1.2
 
 - Usage guides on the crate pages of the command-line tool, the C library and `libopenjp2`.

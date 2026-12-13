@@ -351,7 +351,7 @@ checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
 
 [[package]]
 name = "primejpeg"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "libc",
  "memmap2",
@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "primejpeg-capi"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "cc",
  "primejpeg",
@@ -372,14 +372,14 @@ dependencies = [
 
 [[package]]
 name = "primejpeg-cli"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "primejpeg",
 ]
 
 [[package]]
 name = "primejpeg-node"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "napi",
  "napi-build",
@@ -389,14 +389,14 @@ dependencies = [
 
 [[package]]
 name = "primejpeg-openjp2"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "primejpeg",
 ]
 
 [[package]]
 name = "primejpeg-python"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "primejpeg",
  "pyo3",
@@ -404,7 +404,7 @@ dependencies = [
 
 [[package]]
 name = "primejpeg-wasm"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "js-sys",
  "primejpeg",
