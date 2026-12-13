@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Usage guides on the crate pages of the command-line tool, the C library and `libopenjp2`.
+
 ## 0.1.1
 
 - The Node.js package ships prebuilt binaries, and each release carries the command-line tool

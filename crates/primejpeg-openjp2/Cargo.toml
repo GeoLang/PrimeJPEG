@@ -15,7 +15,7 @@ name = "openjp2"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
-primejpeg = { path = "../primejpeg", version = "0.1.1" }
+primejpeg = { path = "../primejpeg", version = "0.1.2" }
 
 [lints]
 workspace = true
