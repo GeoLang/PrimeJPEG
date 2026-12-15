@@ -1,4 +1,10 @@
-# PrimeJPEG
+<p align="center">
+  <img src="website/public/favicon.svg" width="96" height="96" alt="PrimeJPEG logo">
+</p>
+
+<h1 align="center">PrimeJPEG</h1>
+
+<p align="center">PrimeJPEG is made by the BentoPDF team and is one of its product offerings.</p>
 
 A fast, memory-safe JPEG 2000 and HTJ2K codec. In our benchmarks it decodes faster than every other implementation we tested, including Kakadu, and ships a drop-in `libopenjp2` so existing OpenJPEG applications run without recompiling.
 
@@ -370,6 +376,8 @@ Everything above is open source and included in this repository. PrimeJPEG Plus 
 | **Video & cinema** | Motion JPEG 2000, MXF (OP1a / OP-Atom), AES-128 encrypted D-Cinema picture and sound track files, IMF track files, MP4/MOV reading, MPEG-TS, low-latency live RTP streaming, interlaced video, CBR, and compliance profiles for digital cinema (2K, 4K, scalable, long-term storage), broadcast, and IMF |
 | **Extra formats** | OpenEXR (every compression mode and HTJ2K chunks), DPX, DICOM, NITF, HEIF, GMLJP2, and JPX compositions/animations |
 | **Support** | Support with guaranteed response times |
+
+For pricing, evaluation builds, or licensing questions, email [contact@bentopdf.com](mailto:contact@bentopdf.com).
 
 ## License and Contributing
 
