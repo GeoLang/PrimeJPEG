@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://primejpeg.com/sitemap-index.xml
+Sitemap: https://primejpeg.pages.dev/sitemap-index.xml

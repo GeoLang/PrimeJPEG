@@ -8,7 +8,7 @@ import starlight from '@astrojs/starlight';
 const isolated = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' };
 
 export default defineConfig({
-  site: 'https://primejpeg.com',
+  site: 'https://primejpeg.pages.dev',
   vite: { server: { headers: isolated }, preview: { headers: isolated } },
   integrations: [
     sitemap(),
