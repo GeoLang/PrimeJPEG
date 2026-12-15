@@ -1,0 +1,130 @@
+---
+import Base from '../layouts/Base.astro';
+
+// What Plus adds, as the README's table has it: icon, name, one line, and what is in it.
+const features: [string, string, string, string[]][] = [
+  [
+    'bolt',
+    'HTJ2K encoding',
+    'A fast encoder for High Throughput JPEG 2000 (Part 15).',
+    ['Lossless, or lossy to a target size, PSNR or quality', 'The same bytes at any thread count'],
+  ],
+  [
+    'tensor',
+    'GPU acceleration',
+    'Decoding and encoding on the graphics card.',
+    [
+      'NVIDIA cards through CUDA',
+      'Apple hardware through Metal',
+      'Automatic choice between processor and card',
+      'Lossless output identical on every backend',
+    ],
+  ],
+  [
+    'folder',
+    'Large-scale and distributed',
+    'For pictures too big for one machine’s memory, or one machine.',
+    [
+      'Streaming band and tile encoding in bounded memory',
+      'Encoding spread across several hosts',
+      'Constant bit rate',
+      'Pinning to cores and NUMA nodes',
+    ],
+  ],
+  [
+    'sliders',
+    'Lossless transcoding and editing',
+    'Change a file without recompressing it.',
+    [
+      'Reorder progression, precincts, tile-parts and markers',
+      'Strip layers, resolutions or components',
+      'Re-rate to a new size',
+      'Exact region cropping',
+      'Lossless rotation and flip',
+      'Transcoding between classic JPEG 2000 and HTJ2K',
+      'Merging, stitching and blending',
+      'Batch operations on whole directories',
+    ],
+  ],
+  [
+    'network',
+    'JPIP streaming',
+    'Serve large pictures a region at a time.',
+    [
+      'A full server: sessions, TCP and UDP, rate limiting, load balancing and an admin UI',
+      'A caching client',
+      'A browser viewer',
+      'Codestream layouts for cloud storage, viewers and archives, so remote readers make fewer, smaller requests',
+    ],
+  ],
+  [
+    'play',
+    'Video and cinema',
+    'JPEG 2000 as moving pictures, from broadcast to the projection booth.',
+    [
+      'Motion JPEG 2000',
+      'MXF, OP1a and OP-Atom',
+      'D-Cinema picture and sound track files, with AES-128 encryption',
+      'IMF track files',
+      'MP4 and MOV reading, and MPEG-TS',
+      'Low-latency live streaming over RTP',
+      'Interlaced video and constant bit rate',
+      'Compliance profiles for digital cinema (2K, 4K, scalable, long-term storage), broadcast and IMF',
+    ],
+  ],
+  [
+    'file',
+    'Extra formats',
+    'The containers JPEG 2000 travels in.',
+    [
+      'OpenEXR, in every compression mode and with HTJ2K chunks',
+      'DPX',
+      'DICOM',
+      'NITF',
+      'HEIF',
+      'GMLJP2',
+      'JPX compositions and animations',
+    ],
+  ],
+  ['lifebuoy', 'Support', 'From the people who wrote the codec.', ['Guaranteed response times']],
+];
+---
+
+<Base
+  title="PrimeJPEG Plus: HTJ2K encoding, GPU, JPIP, video and cinema"
+  description="PrimeJPEG Plus is the commercial edition of PrimeJPEG: HTJ2K encoding, GPU acceleration, distributed encoding, lossless editing, JPIP streaming, video and cinema formats, and support."
+>
+  <section class="wrap page">
+    <h1>PrimeJPEG Plus</h1>
+    <p class="lede rise" style="--d:1">The commercial edition. Everything in the open-source codec, and this.</p>
+    <div class="actions rise" style="--d:2">
+      <a class="btn" href="/contact">Talk to us <span class="di s" data-icon="arrow-right" aria-hidden="true"><i class="ico s" style="--i:url(/icons/arrow-right.png)"></i></span></a>
+      <a class="btn ghost" href="/#pricing">Pricing</a>
+    </div>
+    {
+      features.map(([icon, name, line, has]) => (
+        <section class="feature di-trigger">
+          <div>
+            <span class="di" data-icon={icon} aria-hidden="true">
+              <i class="ico" style={`--i:url(/icons/${icon}.png)`} />
+            </span>
+            <h2>{name}</h2>
+            <p>{line}</p>
+          </div>
+          <ul>
+            {has.map((h) => (
+              <li>{h}</li>
+            ))}
+          </ul>
+        </section>
+      ))
+    }
+  </section>
+
+  <section class="wrap end">
+    <h2>Tell us what you are building.</h2>
+    <div class="actions">
+      <a class="btn" href="/contact">Talk to us <span class="di s" data-icon="arrow-right" aria-hidden="true"><i class="ico s" style="--i:url(/icons/arrow-right.png)"></i></span></a>
+    </div>
+  </section>
+</Base>

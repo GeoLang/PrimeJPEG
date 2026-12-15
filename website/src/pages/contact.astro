@@ -1,0 +1,32 @@
+---
+import Base from '../layouts/Base.astro';
+import { email } from '../data/site';
+
+const repo = 'https://github.com/alam00000/PrimeJPEG';
+const ways = [
+  ['mail', 'Plus and licensing', 'Prices, evaluation builds, and anything you would rather not post in public.', email, `mailto:${email}`],
+  ['bug', 'Bugs and questions', 'Open an issue. A file that decodes wrongly is the most useful thing you can attach.', 'GitHub issues', `${repo}/issues`],
+  ['lock', 'Security', 'Report a vulnerability privately through GitHub, not in a public issue.', 'Report a vulnerability', `${repo}/security/advisories/new`],
+];
+---
+
+<Base title="Contact | PrimeJPEG" description="How to reach PrimeJPEG about Plus licensing, bugs and security reports.">
+  <section class="wrap page">
+    <h1>Contact</h1>
+    <p class="lede rise" style="--d:1">Three ways to reach us, depending on what it is about.</p>
+    <dl class="grid">
+      {
+        ways.map(([icon, k, v, label, href], i) => (
+          <div class="di-trigger rise" style={`--d:${i + 2}`}>
+            <span class="di" data-icon={icon} aria-hidden="true">
+              <i class="ico" style={`--i:url(/icons/${icon}.png)`} />
+            </span>
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+            <dd><a href={href}>{label}</a></dd>
+          </div>
+        ))
+      }
+    </dl>
+  </section>
+</Base>

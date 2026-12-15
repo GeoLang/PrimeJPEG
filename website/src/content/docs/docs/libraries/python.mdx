@@ -1,0 +1,183 @@
+---
+title: Python
+description: Decode and encode JPEG 2000 from Python, straight into NumPy arrays.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+The `primejpeg` package decodes JPEG 2000 and HTJ2K files into NumPy arrays and encodes arrays back to JPEG 2000. It has three functions: `decode`, `encode` and `info`.
+
+## Get started
+
+<Steps>
+
+1. **Install it**
+
+   Python 3.11 or newer. The wheels are ready-built for Linux, macOS and Windows.
+
+   ```sh
+   pip install primejpeg numpy
+   ```
+
+2. **Decode a file**
+
+   ```python title="decode.py"
+   import numpy as np
+   import primejpeg
+
+   data = open("picture.jp2", "rb").read()
+
+   image = primejpeg.decode(data)
+   pixels = np.asarray(image)
+
+   print(image)
+   print(pixels.shape, pixels.dtype)
+   ```
+
+   ```txt title="Output"
+   <primejpeg.Image 640x480 channels=3 bits=8 interleaved>
+   (480, 640, 3) uint8
+   ```
+
+   No JPEG 2000 file yet? The [quickstart](/docs/quickstart/) makes one.
+
+</Steps>
+
+## Common tasks
+
+### Save as PNG, or anything else
+
+`np.asarray(image)` is an ordinary array, so every imaging library takes it. With Pillow:
+
+```python
+from PIL import Image
+
+Image.fromarray(np.asarray(primejpeg.decode(data))).save("picture.png")
+```
+
+### Read a file's details
+
+```python
+info = primejpeg.info(data)
+print(info["width"], info["height"], info["layers"], info["colour"])
+```
+
+```txt title="Output"
+640 480 1 sRGB
+```
+
+`info` is a dictionary: `format`, `width`, `height`, `components`, `tile_width`, `tile_height`, `tiles_across`, `tiles_down`, `levels`, `layers`, `progression`, `reversible`, `ht`, `rsiz` and `colour`. [What each means](/docs/decode/#read-a-files-details-without-decoding-it).
+
+### Decode part of a picture
+
+```python
+half = primejpeg.decode(data, reduce=1)                          # half size
+part = primejpeg.decode(data, region=(100, 50, 200, 100))        # x, y, width, height
+rough = primejpeg.decode(data, layers=1)                         # the first quality layer
+band = primejpeg.decode(data, components=[0])                    # one component
+```
+
+More in [Decode part of a picture](/docs/partial/).
+
+### Encode an array
+
+```python
+from PIL import Image
+
+pixels = np.asarray(Image.open("photo.png").convert("RGB"))
+height, width, channels = pixels.shape
+
+lossless = primejpeg.encode(pixels, width, height, channels, lossless=True, jp2=True)
+small = primejpeg.encode(pixels, width, height, channels, rates=[1.0], jp2=True)   # 1 bit per pixel
+good = primejpeg.encode(pixels, width, height, channels, quality=80, jp2=True)
+
+open("photo.jp2", "wb").write(lossless)
+```
+
+More in [Encode a picture](/docs/encode/).
+
+### Handle a bad file
+
+```python
+try:
+    primejpeg.decode(data)
+except primejpeg.Error as error:
+    print("could not decode:", error)
+```
+
+## Reference
+
+### `decode(data, *, ...)`
+
+Decodes a file held in `bytes` and returns an [`Image`](#image).
+
+```python
+primejpeg.decode(data, *, reduce=0, layers=None, region=None, components=None,
+                 bits=8, interleaved=True, colour=False, exact=False, precise=False)
+```
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `data` | `bytes` | The whole file |
+| `reduce` | `int` | Halve the size this many times. `1` is half size. |
+| `layers` | `int` | Decode only the first quality layers |
+| `region` | `(x, y, width, height)` | An area, in pixels of the full-size picture |
+| `components` | `list[int]` | Chosen components, counting from 0 |
+| `bits` | `8` or `16` | Bits per sample in the result |
+| `interleaved` | `bool` | `True`: shape `(height, width, channels)`. `False`: `(channels, height, width)`. |
+| `colour` | `bool` | `True` gives RGBA, converted through the file's colour specification |
+| `precise`, `exact` | `bool` | Decode lossy files in full floating point, or in 64-bit. Slower; the default is already within a hundredth of a decibel. |
+
+### `Image`
+
+| | |
+|---|---|
+| `width`, `height` | The size in pixels |
+| `channels` | Samples per pixel |
+| `bits` | 8 or 16 |
+| `shape` | The shape NumPy will see |
+| `tobytes()` | The samples as `bytes` |
+| `numpy.asarray(image)` | The samples as an array, without a copy |
+
+### `encode(samples, width, height, components, *, ...)`
+
+Encodes samples and returns the file as `bytes`.
+
+```python
+primejpeg.encode(samples, width, height, components, *, bits=8, precision=None,
+                 signed=False, interleaved=True, lossless=False, rates=None,
+                 quality=None, layers=1, levels=None, tiles=None, order=None,
+                 profile=None, jp2=False, threads=None, comment=None)
+```
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `samples` | array, `bytes`, `memoryview` | The pixels. A NumPy array works as it is. |
+| `width`, `height`, `components` | `int` | The shape of the picture |
+| `bits` | `8` or `16` | Bits each sample takes in `samples` |
+| `precision` | `int` | How many of those bits are meaningful. Defaults to all of them. |
+| `signed` | `bool` | The samples are signed |
+| `interleaved` | `bool` | Channels sit together per pixel, or as whole planes |
+| `lossless` | `bool` | Keep every pixel exactly. Also the result when you give no rate or quality. |
+| `rates` | `list[float]` | Bits per pixel, one per quality layer |
+| `quality` | `float` | A quality from 0 to 100 |
+| `layers` | `int` | Quality layers to write |
+| `levels` | `int` | Wavelet levels (default 5) |
+| `tiles` | `(width, height)` | Tile size |
+| `order` | `str` | `"LRCP"`, `"RLCP"`, `"RPCL"`, `"PCRL"` or `"CPRL"` |
+| `profile` | `str` | A profile name, such as `"cinema2k"` |
+| `jp2` | `bool` | Write a `.jp2` file. Otherwise a bare codestream. |
+| `threads` | `int` | Worker threads for this call |
+| `comment` | `str` | Text stored in the file |
+
+### `info(data)`
+
+Returns a dictionary describing the file, without decoding it.
+
+### `Error`
+
+The exception every function raises when a file cannot be read or written. Its message says what was wrong.
+
+### Threads
+
+Decoding and encoding use every core. Set the `PRIMEJPEG_THREADS` environment variable before starting Python to use fewer.

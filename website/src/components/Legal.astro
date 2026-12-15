@@ -1,0 +1,39 @@
+---
+import Base from '../layouts/Base.astro';
+
+// A legal document: numbered sections, each a list of numbered clauses written as HTML.
+interface Props {
+  title: string;
+  description: string;
+  date: string;
+  sections: [string, string[]][];
+}
+
+const { title, description, date, sections } = Astro.props;
+---
+
+<Base title={`${title} | PrimeJPEG`} description={description}>
+  <article class="wrap page legal">
+    <h1>{title}</h1>
+    <p class="date">Effective date: {date}</p>
+    {
+      sections.map(([name, clauses], i) => (
+        <section>
+          <h2>
+            {i + 1}. {name}
+          </h2>
+          <div>
+            {clauses.map((clause, j) => (
+              <p>
+                <b>
+                  {i + 1}.{j + 1}
+                </b>
+                <span set:html={clause} />
+              </p>
+            ))}
+          </div>
+        </section>
+      ))
+    }
+  </article>
+</Base>

@@ -1,0 +1,454 @@
+---
+title: Quickstart
+description: Encode a picture to JPEG 2000 and decode it again, in five minutes, in your language.
+---
+
+import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+In this guide you install PrimeJPEG, make a JPEG 2000 file, and decode it again. It takes about five minutes. You do not need a JPEG 2000 file to start.
+
+Pick your language once. The rest of the documentation remembers it.
+
+<Tabs syncKey="lang">
+<TabItem label="CLI">
+
+<Steps>
+
+1. **Install the tool**
+
+   You need [Rust](https://rustup.rs) 1.89 or newer.
+
+   ```sh
+   cargo install primejpeg-cli
+   ```
+
+   No Rust? [Download a ready-built program](/docs/install/#the-command-line-tool) instead.
+
+2. **Encode a picture**
+
+   Take any PNG, TIFF or JPEG you have and encode it. `--lossless` keeps every pixel exactly.
+
+   ```sh
+   primejpeg encode photo.png photo.jp2 --lossless
+   ```
+
+3. **Look inside the file**
+
+   ```sh
+   primejpeg info photo.jp2
+   ```
+
+   For a 640 × 480 colour picture it prints this, among other lines:
+
+   ```txt title="Output"
+   image: 640x480 at 0,0
+   tiles: 1x1 grid of 640x480 at 0,0
+   component 0: 8 bits, sub-sampling 1x1, size 640x480
+   component 1: 8 bits, sub-sampling 1x1, size 640x480
+   component 2: 8 bits, sub-sampling 1x1, size 640x480
+   coding: 1 layers, LRCP order, 5 levels, code-blocks 64x64, 5/3 reversible wavelet, MCT 1, modes []
+   ```
+
+4. **Decode it again**
+
+   The extension of the output picks its format.
+
+   ```sh
+   primejpeg decode photo.jp2 copy.png
+   ```
+
+   `copy.png` holds the same pixels as `photo.png`.
+
+5. **Decode only what you need**
+
+   JPEG 2000 can give you part of a picture without reading the rest. This decodes a 200 × 100 area at half size:
+
+   ```sh
+   primejpeg decode photo.jp2 part.png --region 100,50,200,100 --reduce 1
+   ```
+
+</Steps>
+
+</TabItem>
+<TabItem label="Python">
+
+<Steps>
+
+1. **Install the library**
+
+   You need Python 3.11 or newer. NumPy is used below to make and check the pixels.
+
+   ```sh
+   pip install primejpeg numpy
+   ```
+
+2. **Write the program**
+
+   Save this as `hello.py`. It makes a picture, encodes it, and decodes it again.
+
+   ```python title="hello.py"
+   import numpy as np
+   import primejpeg
+
+   # A 640 x 480 colour gradient. Any (height, width, 3) uint8 array works.
+   y, x = np.mgrid[0:480, 0:640]
+   pixels = np.stack([x * 255 // 639, y * 255 // 479, (x + y) % 256], axis=-1).astype(np.uint8)
+
+   # Encode it, lossless, as a .jp2 file.
+   data = primejpeg.encode(pixels, 640, 480, 3, lossless=True, jp2=True)
+   open("picture.jp2", "wb").write(data)
+   print(f"wrote picture.jp2, {len(data)} bytes")
+
+   # Decode it again.
+   image = primejpeg.decode(data)
+   print(image)
+
+   # The image wraps as a NumPy array without a copy.
+   back = np.asarray(image)
+   print("same pixels:", np.array_equal(back, pixels))
+   ```
+
+3. **Run it**
+
+   ```sh
+   python hello.py
+   ```
+
+   ```txt title="Output"
+   wrote picture.jp2, 42769 bytes
+   <primejpeg.Image 640x480 channels=3 bits=8 interleaved>
+   same pixels: True
+   ```
+
+4. **Decode only what you need**
+
+   JPEG 2000 can give you part of a picture without reading the rest. Add this to the end:
+
+   ```python
+   # A 200 x 100 area starting at (100, 50), at half size.
+   part = primejpeg.decode(data, region=(100, 50, 200, 100), reduce=1)
+   print(part.width, part.height)   # 100 50
+   ```
+
+</Steps>
+
+</TabItem>
+<TabItem label="Node.js">
+
+<Steps>
+
+1. **Install the library**
+
+   You need Node.js 18 or newer.
+
+   ```sh
+   npm install primejpeg
+   ```
+
+2. **Write the program**
+
+   Save this as `hello.mjs`. It makes a picture, encodes it, and decodes it again.
+
+   ```js title="hello.mjs"
+   import fs from 'node:fs'
+   import primejpeg from 'primejpeg'
+
+   // A 640 x 480 colour gradient: 8-bit RGB, three bytes per pixel.
+   const width = 640
+   const height = 480
+   const pixels = new Uint8Array(width * height * 3)
+   for (let y = 0, i = 0; y < height; y++) {
+     for (let x = 0; x < width; x++) {
+       pixels[i++] = (x * 255) / (width - 1)
+       pixels[i++] = (y * 255) / (height - 1)
+       pixels[i++] = (x + y) % 256
+     }
+   }
+
+   // Encode it, lossless, as a .jp2 file.
+   const file = await primejpeg.encode(pixels, { width, height, components: 3 }, { lossless: true, jp2: true })
+   fs.writeFileSync('picture.jp2', file)
+   console.log(`wrote picture.jp2, ${file.length} bytes`)
+
+   // Decode it again.
+   const image = await primejpeg.decode(file)
+   console.log(image.width, image.height, image.channels, image.bits)
+   console.log('same pixels:', Buffer.compare(image.data, pixels) === 0)
+   ```
+
+3. **Run it**
+
+   ```sh
+   node hello.mjs
+   ```
+
+   ```txt title="Output"
+   wrote picture.jp2, 42769 bytes
+   640 480 3 8
+   same pixels: true
+   ```
+
+4. **Decode only what you need**
+
+   JPEG 2000 can give you part of a picture without reading the rest. Add this to the end:
+
+   ```js
+   // A 200 x 100 area starting at (100, 50), at half size.
+   const part = await primejpeg.decode(file, {
+     region: { x: 100, y: 50, width: 200, height: 100 },
+     reduce: 1,
+   })
+   console.log(part.width, part.height) // 100 50
+   ```
+
+</Steps>
+
+</TabItem>
+<TabItem label="Browser">
+
+<Steps>
+
+1. **Make a page**
+
+   Save this as `index.html`. There is nothing to install: the page loads PrimeJPEG from a CDN.
+
+   ```html title="index.html"
+   <!doctype html>
+   <input type="file" id="file" accept=".jp2,.j2k,.j2c,.jph,.jpx" />
+   <canvas id="view"></canvas>
+
+   <script type="module">
+     import init, { Decoder } from 'https://cdn.jsdelivr.net/npm/primejpeg-wasm@0.1.3/primejpeg_wasm.js'
+
+     await init()
+
+     document.getElementById('file').onchange = async (event) => {
+       const bytes = new Uint8Array(await event.target.files[0].arrayBuffer())
+
+       // colour: true gives RGBA, which is what a canvas wants.
+       const image = new Decoder(bytes).decode({ colour: true })
+
+       const canvas = document.getElementById('view')
+       canvas.width = image.width
+       canvas.height = image.height
+       const pixels = new ImageData(new Uint8ClampedArray(image.data), image.width, image.height)
+       canvas.getContext('2d').putImageData(pixels, 0, 0)
+     }
+   </script>
+   ```
+
+2. **Serve it**
+
+   Browsers load modules only over HTTP, so open the page through a local server:
+
+   ```sh
+   npx serve .
+   ```
+
+3. **Open it and choose a file**
+
+   Open the address `serve` prints and pick a JPEG 2000 file. The picture appears on the canvas. The file is decoded on your machine and is not uploaded anywhere.
+
+   No file to hand? [Try the demo](/#try) with any PNG or JPEG: it encodes the picture to JPEG 2000 first and lets you download the result.
+
+</Steps>
+
+Using a bundler such as Vite or webpack? `npm install primejpeg-wasm` and import from `'primejpeg-wasm'` instead of the CDN address.
+
+</TabItem>
+<TabItem label="Rust">
+
+<Steps>
+
+1. **Make a project**
+
+   You need [Rust](https://rustup.rs) 1.89 or newer.
+
+   ```sh
+   cargo new hello && cd hello
+   cargo add primejpeg
+   ```
+
+2. **Write the program**
+
+   Replace `src/main.rs` with this. It makes a picture, encodes it, and decodes it again.
+
+   ```rust title="src/main.rs"
+   use primejpeg::Document;
+   use primejpeg::api::{EncodeSettings, Output, View, encode_image, image_from_samples};
+
+   fn main() -> Result<(), Box<dyn std::error::Error>> {
+       // A 640 x 480 colour gradient: 8-bit RGB, one i32 per sample.
+       let (width, height) = (640u32, 480u32);
+       let mut samples = Vec::with_capacity((width * height * 3) as usize);
+       for y in 0..height {
+           for x in 0..width {
+               samples.extend([
+                   (x * 255 / (width - 1)) as i32,
+                   (y * 255 / (height - 1)) as i32,
+                   ((x + y) % 256) as i32,
+               ]);
+           }
+       }
+
+       // Encode it, lossless, as a .jp2 file.
+       let image = image_from_samples(width, height, 3, 8, false, true, &samples)?;
+       let settings = EncodeSettings { lossless: true, jp2: true, ..EncodeSettings::default() };
+       let file = encode_image(&image, &settings)?;
+       std::fs::write("picture.jp2", &file)?;
+       println!("wrote picture.jp2, {} bytes", file.len());
+
+       // Decode it again, as 8-bit interleaved bytes.
+       let doc = Document::parse(&file)?;
+       let out = Output { components: None, bits: 8, interleaved: true, colour: false };
+       let pixels = doc.pixels(&file, &View::default(), &out)?;
+       println!("{} x {}, {} channels", pixels.width, pixels.height, pixels.channels);
+
+       let same = pixels.data.iter().zip(&samples).all(|(&a, &b)| a as i32 == b);
+       println!("same pixels: {same}");
+       Ok(())
+   }
+   ```
+
+3. **Run it**
+
+   ```sh
+   cargo run --release
+   ```
+
+   ```txt title="Output"
+   wrote picture.jp2, 42769 bytes
+   640 x 480, 3 channels
+   same pixels: true
+   ```
+
+4. **Decode only what you need**
+
+   JPEG 2000 can give you part of a picture without reading the rest. Add `Region` to the import from `primejpeg::api`, then add this before `Ok(())`:
+
+   ```rust
+   // A 200 x 100 area starting at (100, 50), at half size.
+   let view = View {
+       reduce: 1,
+       region: Some(Region { x: 100, y: 50, width: 200, height: 100 }),
+       ..View::default()
+   };
+   let part = doc.pixels(&file, &view, &out)?;
+   println!("{} x {}", part.width, part.height); // 100 x 50
+   ```
+
+</Steps>
+
+</TabItem>
+<TabItem label="C">
+
+<Steps>
+
+1. **Download the library**
+
+   Each [release](https://github.com/alam00000/PrimeJPEG/releases) has the library and its header for Linux, macOS and Windows. This fetches the one for a Mac with Apple silicon; change the name for your machine.
+
+   ```sh
+   curl -LO https://github.com/alam00000/PrimeJPEG/releases/download/v0.1.3/primejpeg-v0.1.3-aarch64-apple-darwin.tar.gz
+   tar xzf primejpeg-v0.1.3-aarch64-apple-darwin.tar.gz
+   mv primejpeg-v0.1.3-aarch64-apple-darwin primejpeg
+   ```
+
+   You now have `primejpeg/include/primejpeg.h` and the library in `primejpeg/lib`.
+
+2. **Write the program**
+
+   Save this as `hello.c`. It makes a picture, encodes it, decodes it again, and saves the result as a PPM, which most image viewers open.
+
+   ```c title="hello.c"
+   #include <stdio.h>
+   #include <stdlib.h>
+   #include "primejpeg.h"
+
+   int main(void) {
+       /* A 640 x 480 colour gradient: 8-bit RGB, interleaved. */
+       uint32_t width = 640, height = 480;
+       size_t len = (size_t)width * height * 3;
+       uint8_t *pixels = malloc(len);
+       for (uint32_t y = 0, i = 0; y < height; y++)
+           for (uint32_t x = 0; x < width; x++) {
+               pixels[i++] = x * 255 / (width - 1);
+               pixels[i++] = y * 255 / (height - 1);
+               pixels[i++] = (x + y) % 256;
+           }
+
+       /* Encode it, lossless, as a .jp2 file. */
+       pj_encode_options encode;
+       pj_encode_options_default(&encode);
+       encode.lossless = true;
+       encode.jp2 = true;
+
+       uint8_t *file = NULL;
+       size_t file_len = 0;
+       if (pj_encode(pixels, len, width, height, 3, 8, 8, false, true, &encode, &file, &file_len) != PJ_OK) {
+           fprintf(stderr, "encode: %s\n", pj_last_error());
+           return 1;
+       }
+       FILE *f = fopen("picture.jp2", "wb");
+       fwrite(file, 1, file_len, f);
+       fclose(f);
+       printf("wrote picture.jp2, %zu bytes\n", file_len);
+       pj_buffer_free(file, file_len);
+
+       /* Decode it again. */
+       pj_document *doc = NULL;
+       if (pj_open_path("picture.jp2", &doc) != PJ_OK) {
+           fprintf(stderr, "open: %s\n", pj_last_error());
+           return 1;
+       }
+
+       pj_decode_options decode;
+       pj_decode_options_default(&decode);
+
+       pj_image image;
+       size_t size = 0;
+       pj_decode_size(doc, &decode, &image, &size);
+       uint8_t *out = malloc(size);
+       if (pj_decode(doc, &decode, out, size, &image) != PJ_OK) {
+           fprintf(stderr, "decode: %s\n", pj_last_error());
+           return 1;
+       }
+       printf("%u x %u, %u channels, %u bits\n", image.width, image.height, image.channels, image.bits);
+
+       /* Save it as a PPM. */
+       f = fopen("picture.ppm", "wb");
+       fprintf(f, "P6\n%u %u\n255\n", image.width, image.height);
+       fwrite(out, 1, size, f);
+       fclose(f);
+
+       free(out);
+       free(pixels);
+       pj_close(doc);
+       return 0;
+   }
+   ```
+
+3. **Build and run it**
+
+   ```sh
+   cc hello.c -I primejpeg/include primejpeg/lib/libprimejpeg_capi.a -o hello
+   ./hello
+   ```
+
+   ```txt title="Output"
+   wrote picture.jp2, 42769 bytes
+   640 x 480, 3 channels, 8 bits
+   ```
+
+   On Linux, link the shared library instead: see [C and C++](/docs/libraries/c/).
+
+</Steps>
+
+</TabItem>
+</Tabs>
+
+## Next steps
+
+- [Decode a picture](/docs/decode/): save it as a PNG, hand it to NumPy, or draw it on a canvas.
+- [Decode part of a picture](/docs/partial/): one area or a smaller size of a huge file.
+- [Encode a picture](/docs/encode/): lossless, or down to the size or quality you choose.

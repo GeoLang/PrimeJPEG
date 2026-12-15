@@ -1,0 +1,170 @@
+---
+title: Untrusted files
+description: Decode files from strangers safely by capping memory, refusing damage and keeping linked files out.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+If your program decodes files that other people upload, some of those files will be broken and some will be built to hurt you. This page shows the three settings that matter, and what PrimeJPEG already does without being asked.
+
+## What you get by default
+
+- **Memory-safe code.** PrimeJPEG is written in Rust, so a malformed file produces an error where a C decoder might overrun a buffer.
+- **Continuous fuzzing.** The decoder is fuzzed continuously.
+- **A tested record.** In our [benchmark](/#benchmarks), PrimeJPEG opened 1,983 malformed and corrupted files without a crash or a hang.
+
+What the defaults do not do is limit how much memory a decode may use, or refuse a file that is only partly readable. Those are your decisions, and they are below.
+
+## 1. Cap the memory
+
+A file of a few hundred bytes can claim to hold a picture a million pixels wide. Decoding it honestly would take all the memory you have. Set a cap, and a decode that would pass it fails with an error instead.
+
+<Tabs syncKey="lang">
+<TabItem label="CLI">
+
+```sh
+# No single decode may allocate more than 512 MiB
+primejpeg decode upload.jp2 out.png --memory 512
+```
+
+</TabItem>
+<TabItem label="Rust">
+
+```rust
+// No single decode may allocate more than 512 MiB
+primejpeg::set_memory_limit(512 << 20);
+```
+
+</TabItem>
+<TabItem label="C">
+
+The C library has no call to set the cap yet. Check the picture's size before you allocate for it:
+
+```c
+pj_info info;
+pj_get_info(doc, &info);
+if ((uint64_t)info.width * info.height > 100000000) {
+    fprintf(stderr, "picture too large\n");
+    return 1;
+}
+```
+
+</TabItem>
+<TabItem label="Python">
+
+Check the picture's size before you decode it:
+
+```python
+info = primejpeg.info(data)
+if info["width"] * info["height"] > 100_000_000:
+    raise ValueError("picture too large")
+image = primejpeg.decode(data)
+```
+
+</TabItem>
+<TabItem label="Node.js">
+
+Check the picture's size before you decode it:
+
+```js
+const info = primejpeg.info(file)
+if (info.width * info.height > 100_000_000) {
+  throw new Error('picture too large')
+}
+const image = await primejpeg.decode(file)
+```
+
+</TabItem>
+<TabItem label="Browser">
+
+Check the picture's size before you decode it:
+
+```js
+const decoder = new Decoder(bytes)
+const info = decoder.info()
+if (info.width * info.height > 100_000_000) {
+  throw new Error('picture too large')
+}
+const image = decoder.decode({ colour: true })
+```
+
+</TabItem>
+</Tabs>
+
+Reading a file's details never decodes it, so it is safe on any file.
+
+:::tip
+A good cap is a few times the largest picture you expect, in bytes: width × height × channels × bytes per sample.
+:::
+
+## 2. Decide what happens to damaged files
+
+By default PrimeJPEG is forgiving. If part of a file is damaged, it decodes what it can and fills in the rest, because a scan with one bad corner is usually worth more than no scan.
+
+For uploads you may want the opposite: refuse anything that is not intact.
+
+<Tabs syncKey="lang">
+<TabItem label="CLI">
+
+```sh
+primejpeg decode upload.jp2 out.png --strict
+```
+
+The exit code is 1 if the file is damaged anywhere.
+
+</TabItem>
+<TabItem label="Rust">
+
+```rust
+// parse_strict fails on any damage; parse decodes around it
+let doc = primejpeg::Document::parse_strict(&data)?;
+```
+
+</TabItem>
+<TabItem label="C">
+
+```c
+pj_set_strict(true);   /* applies to files opened from now on */
+```
+
+</TabItem>
+<TabItem label="Python">
+
+The Python package always decodes around damage. A file too broken to open raises `primejpeg.Error`.
+
+</TabItem>
+<TabItem label="Node.js">
+
+The Node.js package always decodes around damage. A file too broken to open rejects the promise.
+
+</TabItem>
+<TabItem label="Browser">
+
+The WebAssembly package always decodes around damage. A file too broken to open throws.
+
+</TabItem>
+</Tabs>
+
+## 3. Keep linked files out
+
+A JPX file can point at picture data stored in **other files**, by path. Left unchecked, a hostile file could make your program read files it should not.
+
+PrimeJPEG reads no linked file unless you name the folders they may come from:
+
+```sh
+primejpeg decode album.jpx out.png --link-dir /srv/pictures
+```
+
+The `PRIMEJPEG_LINK_DIRS` environment variable does the same. Separate several folders with colons. If you never set either, linked files are never read, and that is the safe choice for uploads.
+
+## A checklist for uploads
+
+1. Read the file's details and reject pictures larger than you can afford.
+2. Set a memory cap where your language has one.
+3. Use strict decoding if a partly readable picture is no use to you.
+4. Leave linked folders unset.
+5. Catch the error and show the user a plain message. Never show a stack trace.
+
+## Report a problem
+
+If a file crashes PrimeJPEG or makes it hang, please [report it privately](https://github.com/alam00000/PrimeJPEG/security/advisories/new). Attach the file if you can.

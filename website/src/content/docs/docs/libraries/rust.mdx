@@ -1,0 +1,214 @@
+---
+title: Rust
+description: Decode and encode JPEG 2000 from Rust with the primejpeg crate.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+The `primejpeg` crate is the codec itself: every other binding is built on it. It is written in Rust, with no C code underneath. The full API reference is on [docs.rs](https://docs.rs/primejpeg).
+
+## Get started
+
+<Steps>
+
+1. **Add the crate**
+
+   Rust 1.89 or newer.
+
+   ```sh
+   cargo add primejpeg
+   ```
+
+2. **Decode a file**
+
+   ```rust title="src/main.rs"
+   use primejpeg::Document;
+   use primejpeg::api::{Output, View};
+
+   fn main() -> Result<(), Box<dyn std::error::Error>> {
+       let data = std::fs::read("picture.jp2")?;
+       let doc = Document::parse(&data)?;
+
+       // The whole picture, as 8-bit interleaved bytes.
+       let out = Output { components: None, bits: 8, interleaved: true, colour: false };
+       let pixels = doc.pixels(&data, &View::default(), &out)?;
+
+       println!("{} x {}, {} channels", pixels.width, pixels.height, pixels.channels);
+       println!("{} bytes of pixels", pixels.data.len());
+       Ok(())
+   }
+   ```
+
+3. **Run it**
+
+   ```sh
+   cargo run --release
+   ```
+
+   ```txt title="Output"
+   640 x 480, 3 channels
+   921600 bytes of pixels
+   ```
+
+   No JPEG 2000 file yet? The [quickstart](/docs/quickstart/) makes one.
+
+</Steps>
+
+:::tip
+Always build with `--release`. A debug build of a codec is many times slower.
+:::
+
+## How it fits together
+
+Three types do most of the work. `Document` is at the crate root; `View` and `Output` are in `primejpeg::api`.
+
+| Type | Says |
+|---|---|
+| `Document` | A parsed file. Parse once, decode as often as you like. |
+| `View` | **What** to decode: which area, at what size, how many quality layers |
+| `Output` | **How** you want the samples: which components, 8 or 16 bits, interleaved or planar, raw or colour-converted |
+
+`doc.pixels(&data, &view, &out)` puts them together and returns `Pixels`: `width`, `height`, `channels`, `bits` and `data`, a `Vec<u8>`.
+
+## Common tasks
+
+### Save as PNG
+
+With the [image](https://crates.io/crates/image) crate:
+
+```rust
+image::save_buffer("picture.png", &pixels.data, pixels.width, pixels.height, image::ColorType::Rgb8)?;
+```
+
+### Read a file's details
+
+```rust
+let info = doc.info();
+println!("{} x {}, {} layers, {}", info.width, info.height, info.layers, info.colour);
+```
+
+```txt title="Output"
+640 x 480, 1 layers, sRGB
+```
+
+### Decode part of a picture
+
+```rust
+use primejpeg::api::{Region, View};
+
+// Half size.
+let half = doc.pixels(&data, &View { reduce: 1, ..View::default() }, &out)?;
+
+// One area, in pixels of the full-size picture.
+let view = View {
+    region: Some(Region { x: 100, y: 50, width: 200, height: 100 }),
+    ..View::default()
+};
+let part = doc.pixels(&data, &view, &out)?;
+
+// The smallest size that is at least 800 x 600.
+let view = doc.fit(800, 600)?;
+let (width, height) = doc.view_size(&view, None)?;
+```
+
+More in [Decode part of a picture](/docs/partial/).
+
+### Encode pixels
+
+```rust
+use primejpeg::api::{EncodeSettings, encode_image, image_from_samples};
+
+// 8-bit RGB, interleaved, one i32 per sample.
+// width, height, components, bits, signed, interleaved, samples
+let image = image_from_samples(width, height, 3, 8, false, true, &samples)?;
+
+let lossless = EncodeSettings { lossless: true, jp2: true, ..EncodeSettings::default() };
+let small = EncodeSettings { rates: vec![1.0], jp2: true, ..EncodeSettings::default() }; // 1 bit per pixel
+let good = EncodeSettings { quality: Some(80.0), jp2: true, ..EncodeSettings::default() };
+
+let file = encode_image(&image, &lossless)?;
+std::fs::write("photo.jp2", &file)?;
+```
+
+More in [Encode a picture](/docs/encode/).
+
+### Handle a bad file
+
+Every fallible call returns `primejpeg::Result`. The error prints what was wrong.
+
+```rust
+match Document::parse(&data) {
+    Ok(doc) => { /* ... */ }
+    Err(error) => eprintln!("could not open: {error}"),
+}
+```
+
+`Document::parse` decodes around damage where it can. `Document::parse_strict` fails on any.
+
+### Limit threads and memory
+
+```rust
+primejpeg::set_threads(4);                // the shared pool; 0 is one per core
+primejpeg::set_memory_limit(1 << 30);     // bytes a single decode may allocate
+```
+
+Call `set_threads` before the first decode or encode. After that the pool exists and its size is fixed. Without it, the `PRIMEJPEG_THREADS` environment variable is read.
+
+To run one call on a different number of threads, use `with_threads`:
+
+```rust
+use primejpeg::{Threads, with_threads};
+
+let pixels = with_threads(Threads::Serial, || doc.pixels(&data, &View::default(), &out))?;
+```
+
+`Threads::Serial` stays on the calling thread, `Threads::Count(n)` uses `n` workers, and `Threads::Pool(&pool)` runs inside a rayon pool of your own.
+
+## Reference
+
+### `View`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `reduce` | `u32` | Halve the size this many times |
+| `layers` | `Option<u16>` | Decode only the first quality layers |
+| `region` | `Option<Region>` | An area: `x`, `y`, `width`, `height` in pixels of the full-size picture |
+
+### `Output`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `components` | `Option<Vec<usize>>` | Chosen components, or `None` for all |
+| `bits` | `u8` | 8 or 16 bits per sample |
+| `interleaved` | `bool` | Channels together per pixel, or as whole planes |
+| `colour` | `bool` | `true` gives RGBA, converted through the file's colour specification |
+
+### `Document`
+
+| Method | Returns |
+|---|---|
+| `Document::parse(&data)` | A document, skipping damage it can decode around |
+| `Document::parse_strict(&data)` | A document, or an error on any damage |
+| `doc.info()` | Size, tiles, components, layers, progression and colour |
+| `doc.pixels(&data, &view, &out)` | The samples as bytes |
+| `doc.fit(width, height)` | The `View` of the smallest size at least that large |
+| `doc.view_size(&view, None)` | The size a view decodes to |
+| `doc.decode(&data)` | The components as they are coded, at their own depth |
+
+### `EncodeSettings`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `lossless` | `bool` | Keep every pixel exactly. Also the result when no rate or quality is given. |
+| `rates` | `Vec<f64>` | Bits per pixel, one per quality layer |
+| `quality` | `Option<f64>` | A quality from 0 to 100 |
+| `layers` | `u32` | Quality layers to write |
+| `levels` | `Option<u8>` | Wavelet levels |
+| `tiles` | `Option<(u32, u32)>` | Tile size |
+| `order` | `Option<Progression>` | Progression order; `api::parse_order("RPCL")` makes one from its name |
+| `profile` | `Option<String>` | A profile name, as for `primejpeg encode --profile` |
+| `jp2` | `bool` | Write a `.jp2` file. Otherwise a bare codestream. |
+| `threads` | `Option<usize>` | Worker threads for this call |
+| `comment` | `Option<String>` | Text stored in the file |
+
+The lower-level modules (`primejpeg::encode`, `decode`, `codestream`, `jp2`) give you every encoder option the command-line tool has. They are documented on [docs.rs](https://docs.rs/primejpeg).

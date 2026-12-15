@@ -1,0 +1,316 @@
+---
+import Base from '../layouts/Base.astro';
+import Bars from '../components/Bars.astro';
+import bench from '../data/bench.json';
+import { email } from '../data/site';
+
+const repo = 'https://github.com/alam00000/PrimeJPEG';
+const names = bench.names as Record<string, string>;
+const checked = '14 December 2026';
+
+// The codecs in our benchmark, in the order of the table's columns.
+const codecs = ['PrimeJPEG', 'Kakadu', 'OpenJPEG', 'Grok', 'OpenJPH', 'OpenHTJ2K', 'j2k', 'hayro-jpeg2000'];
+
+// What each does, from its own repository and documentation on the day above. A row is its name and a cell a codec.
+const rows: [string, ...string[]][] = [
+  ['License', 'MIT or Apache 2.0', 'Proprietary, by quote', 'BSD 2-Clause', 'AGPL 3.0', 'BSD 2-Clause', 'BSD 3-Clause', 'MIT or Apache 2.0', 'MIT or Apache 2.0'],
+  ['Language', 'Rust', 'C++', 'C', 'C++', 'C++', 'C++', 'Rust', 'Rust'],
+  ['Latest release', '0.1.3, Dec 2026', '8.4.1, Nov 2023 (public binaries)', '2.5.4, Sep 2025', '21.3.1, Dec 2026', '0.33.0, Nov 2026', '0.31.0, Dec 2026', '0.15.0, Dec 2026', '0.6.0, Dec 2026'],
+  ['Decodes JPEG 2000', 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes', 'Yes', 'Yes'],
+  ['Encodes JPEG 2000', 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes', 'Yes', 'No'],
+  ['Decodes HTJ2K', 'Yes', 'Yes', 'Yes', 'Yes', 'Yes', 'Yes', 'Yes', 'No'],
+  ['Encodes HTJ2K', 'In Plus', 'Yes', 'No', 'Yes', 'Yes', 'Yes', 'Yes', 'No'],
+  ['Encodes HTJ2K to a set size', 'In Plus', 'Yes', 'No', 'No', 'No', 'No', 'Yes', 'No'],
+  ['JPX files (Part 2)', 'Yes', 'Yes', 'No', 'Limited', 'No', 'No', 'No', 'Not stated'],
+  ['Decodes one region', 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'In the library', 'Yes', 'No'],
+  ['Decodes at a lower resolution', 'Yes', 'Yes', 'Yes', 'Yes', 'Yes', 'Yes', 'Yes', 'Yes'],
+  ['Deepest samples', '32-bit', 'About 30-bit', '31-bit', '16-bit', 'Not stated', '16-bit in its tools', '38-bit classic, 31-bit HTJ2K', '8-bit output'],
+  ['Uses several threads', 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes', 'Yes', 'Not stated'],
+  ['GPU', 'In Plus (CUDA, Metal)', 'No', 'No', 'Closed plugin (CUDA, Metal)', 'No', 'No', 'Experimental (CUDA, Metal)', 'No'],
+  ['JPIP streaming', 'In Plus', 'Yes', 'Old code, off by default', 'No', 'No', 'Experimental', 'No', 'No'],
+  ['Stands in for libopenjp2', 'Yes', 'No', 'It is libopenjp2', 'No', 'No', 'No', 'No', 'No'],
+  ['Languages', 'Rust, C, Python, Node.js, WebAssembly, Java, .NET, Go, Swift', 'C++, Java, C#', 'C', 'C, C++, Python, C#, Java, Rust', 'C++, WebAssembly', 'C++, WebAssembly (decode)', 'Rust, Python, C', 'Rust'],
+];
+
+// The headline tests, from the Intel runs on 8 threads in bench.json.
+const d = bench.decode as any;
+const e = bench.encode as any;
+const charts = [
+  { id: 'classic', title: 'Decoding JPEG 2000', ...d['intel-classic-t8'] },
+  { id: 'ht', title: 'Decoding HTJ2K', ...d['intel-ht-t8'] },
+  { id: 'lossless', title: 'Encoding lossless', ...e['intel-lossless-t8'] },
+].map((c) => ({ id: c.id, title: `${c.title}, Intel Xeon, 8 threads`, files: c.n as number, vals: c.vals as Record<string, number> }));
+
+// How many times faster PrimeJPEG was than a codec, in one test.
+const times = (set: any, key: string, who: string) => `${(set[key].vals[who] / set[key].vals.primejpeg).toFixed(1)}×`;
+
+// One section a codec: what it is, where it is the better choice, where PrimeJPEG is, and where the facts came from.
+const versus: { name: string; what: string; theirs: string[]; ours: string[]; sources: [string, string][] }[] = [
+  {
+    name: 'Kakadu',
+    what: 'The long-established commercial SDK, sold under license by Kakadu Software.',
+    theirs: [
+      'You need its full JPX support: composition, animation and linked codestreams.',
+      'You need the fastest HTJ2K lossy encoder we measured. Kakadu took 25 s where PrimeJPEG Plus took 35 s.',
+      'Your pipeline is already built on its C++ API.',
+    ],
+    ours: [
+      `It decodes ${times(d, 'intel-classic-t8', 'kakadu-fastest')} faster than Kakadu on JPEG 2000 and ${times(d, 'intel-ht-t8', 'kakadu-fastest')} faster on HTJ2K, on 8 threads.`,
+      `It encodes lossless ${times(e, 'intel-lossless-t1', 'kakadu')} faster than Kakadu on one thread.`,
+      'The codec is open source and free, with no license to negotiate.',
+      'It is written in Rust, and has bindings for Python, Node.js and the browser.',
+      'Plus comes with support. Kakadu’s own FAQ says it does not provide specific support.',
+    ],
+    sources: [
+      ['Kakadu Software', 'https://kakadusoftware.com/'],
+      ['Licenses', 'https://kakadusoftware.com/licenses/'],
+      ['FAQ', 'https://kakadusoftware.com/faqs-support/faqs/'],
+    ],
+  },
+  {
+    name: 'OpenJPEG',
+    what: 'The open-source reference implementation, in C. It is inside PDFium, Poppler, Pillow and GDAL.',
+    theirs: [
+      'It is already on your system and speed does not matter to you.',
+      'You need the implementation ISO names as reference software.',
+    ],
+    ours: [
+      `It decodes ${times(d, 'intel-classic-t8', 'openjpeg')} faster than OpenJPEG on JPEG 2000 and ${times(d, 'intel-ht-t8', 'openjpeg')} faster on HTJ2K, on 8 threads.`,
+      'You do not have to change your code. PrimeJPEG builds its own libopenjp2, and programs linked against OpenJPEG run on it as they are.',
+      'OpenJPEG’s README has said since July 2026 that the repository “should be considered unmaintained”.',
+      'PrimeJPEG is written in memory-safe Rust and lets you cap the memory a decode may use.',
+      'PrimeJPEG reads JPX files and samples up to 32 bits.',
+    ],
+    sources: [
+      ['Repository', 'https://github.com/uclouvain/openjpeg'],
+      ['The unmaintained notice', 'https://github.com/uclouvain/openjpeg/commit/06bbae8b5d5e57f8c28fe862b80a9464b320e314'],
+    ],
+  },
+  {
+    name: 'Grok',
+    what: 'A fast open-source codec in C++, begun as a fork of OpenJPEG and released under the AGPL.',
+    theirs: [
+      'The AGPL suits your project, and you want HTJ2K encoding in open source.',
+      'You read pictures straight from S3, Azure or Google Cloud storage.',
+      'You need Motion JPEG 2000 files.',
+    ],
+    ours: [
+      `It decodes ${times(d, 'intel-classic-t8', 'grok')} faster than Grok on JPEG 2000 and ${times(d, 'intel-ht-t8', 'grok')} faster on HTJ2K, on 8 threads.`,
+      'The license is MIT or Apache 2.0, so you can ship it inside closed software.',
+      'PrimeJPEG handles samples up to 32 bits. Grok stops at 16.',
+      'Grok cannot encode HTJ2K to a set size. PrimeJPEG Plus can.',
+    ],
+    sources: [
+      ['Repository', 'https://github.com/GrokImageCompression/grok'],
+      ['Wiki', 'https://github.com/GrokImageCompression/grok/wiki'],
+    ],
+  },
+  {
+    name: 'OpenJPH',
+    what: 'An open-source HTJ2K codec in C++, by Aous Naman. OpenEXR uses it for its HTJ2K compression.',
+    theirs: [
+      'You only ever handle HTJ2K, and want a small library that does that one thing.',
+      'You want to encode HTJ2K with open-source code under a permissive license.',
+    ],
+    ours: [
+      'PrimeJPEG also decodes and encodes classic JPEG 2000, which OpenJPH does not handle.',
+      `It decodes HTJ2K ${times(d, 'intel-ht-t1', 'openjph')} faster than OpenJPH on one thread, and it uses every core, where OpenJPH’s library uses one.`,
+      'It decodes one region of a picture, and reads JP2 and JPX files.',
+    ],
+    sources: [
+      ['Repository', 'https://github.com/aous72/OpenJPH'],
+      ['Status', 'https://github.com/aous72/OpenJPH/blob/master/docs/status.md'],
+    ],
+  },
+  {
+    name: 'OpenHTJ2K',
+    what: 'An open-source codec in C++, by Osamu Watanabe. It handles both classic JPEG 2000 and HTJ2K.',
+    theirs: [
+      'You want to encode HTJ2K with open-source code under a permissive license.',
+      'You want to experiment with its JPIP server or its RTP receiver.',
+    ],
+    ours: [
+      `It decodes ${times(d, 'intel-classic-t8', 'openhtj2k')} faster than OpenHTJ2K on JPEG 2000 and ${times(d, 'intel-ht-t8', 'openhtj2k')} faster on HTJ2K, on 8 threads.`,
+      'PrimeJPEG encodes to a set size or quality. OpenHTJ2K removed its size target in version 0.31.0.',
+      'PrimeJPEG handles samples up to 32 bits, and has bindings for nine languages.',
+    ],
+    sources: [
+      ['Repository', 'https://github.com/osamu620/OpenHTJ2K'],
+      ['Changelog', 'https://github.com/osamu620/OpenHTJ2K/blob/main/CHANGELOG'],
+    ],
+  },
+  {
+    name: 'j2k',
+    what: 'A young open-source codec in Rust, first published in June 2026. It handles classic JPEG 2000 and HTJ2K, both ways.',
+    theirs: [
+      'You want HTJ2K encoding to a set size in open-source Rust.',
+      'You decode small versions of classic files on one thread. In that one test j2k was slightly ahead of PrimeJPEG: 247 s against 249 s.',
+    ],
+    ours: [
+      `At full size, it decodes ${times(d, 'intel-classic-t8', 'j2k')} faster than j2k on JPEG 2000 and ${times(d, 'intel-ht-t8', 'j2k')} faster on HTJ2K, on 8 threads.`,
+      `It encodes lossless ${times(e, 'intel-lossless-t8', 'j2k')} faster than j2k on 8 threads.`,
+      'PrimeJPEG decoded all 10,000 files in our benchmark. j2k decoded 9,875.',
+      'PrimeJPEG reads JPX files and stands in for libopenjp2.',
+    ],
+    sources: [
+      ['Repository', 'https://github.com/frames-sg/j2k'],
+      ['crates.io', 'https://crates.io/crates/j2k'],
+    ],
+  },
+  {
+    name: 'hayro-jpeg2000',
+    what: 'A JPEG 2000 decoder in Rust, by Laurenz Stampfl, made for rendering PDFs. It is widely used, with over ten million downloads.',
+    theirs: [
+      'You render PDFs and want a decoder with no unsafe code at all.',
+      'You only need 8-bit pictures from classic JPEG 2000 files.',
+    ],
+    ours: [
+      `It decodes ${times(d, 'intel-classic-t1', 'hayro')} faster than hayro-jpeg2000 on one thread.`,
+      'PrimeJPEG decodes HTJ2K, and it encodes. hayro-jpeg2000 does neither.',
+      'PrimeJPEG decodes one region, and keeps samples deeper than 8 bits.',
+    ],
+    sources: [
+      ['Repository', 'https://github.com/LaurenzV/hayro'],
+      ['crates.io', 'https://crates.io/crates/hayro-jpeg2000'],
+    ],
+  },
+];
+
+// Codecs we did not test: what each is, in a line.
+const others: [string, string, string][] = [
+  ['openjp2 and jpeg2k', 'A port of OpenJPEG to Rust, and a wrapper over it', 'Decodes HTJ2K. Also offers a stand-in for libopenjp2.'],
+  ['JasPer', 'An open-source codec in C', 'Classic JPEG 2000 only.'],
+  ['FFmpeg', 'The decoder and encoder built into libavcodec', 'Decodes JPEG 2000 and HTJ2K inside FFmpeg. Encodes classic only.'],
+  ['JJ2000', 'An open-source codec in Java', 'Its best-known fork says there is no further development.'],
+  ['NVIDIA nvJPEG2000', 'A proprietary library for NVIDIA graphics cards', 'Decodes and encodes on the card, HTJ2K included. Needs CUDA.'],
+  ['Comprimato', 'A commercial SDK for processors and graphics cards', 'Aimed at broadcast. AJA announced it would acquire the company in April 2026.'],
+  ['Fastvideo', 'A commercial SDK for NVIDIA graphics cards', 'Needs CUDA.'],
+  ['Aware, LEADTOOLS, Accusoft', 'Commercial imaging toolkits that include JPEG 2000', 'For medical and document imaging. None mentioned HTJ2K in the documentation we read.'],
+  ['intoPIX', 'Encoder and decoder cores for FPGAs and chips', 'Hardware, not a software library.'],
+  ['MainConcept, easyDCP', 'Commercial encoders and decoders for digital cinema', 'Built around cinema packages.'],
+  ['ERDAS ECW/JP2 SDK', 'A commercial SDK from Hexagon', 'For geospatial pictures.'],
+];
+---
+
+<Base
+  title="PrimeJPEG compared with Kakadu, OpenJPEG, Grok and others"
+  description="How PrimeJPEG compares with Kakadu, OpenJPEG, Grok, OpenJPH, OpenHTJ2K and the Rust JPEG 2000 codecs: licenses, features, speed, and when to choose each."
+>
+  <section class="wrap page compare">
+    <h1>Comparison</h1>
+    <p class="lede rise" style="--d:1">
+      How PrimeJPEG stands beside every JPEG 2000 codec we know of: what each can do, how fast it is, and when it is
+      the better choice.
+    </p>
+    <p class="date">Checked on {checked}</p>
+
+    <h2>Features at a glance</h2>
+    <p class="note">
+      The eight codecs in our benchmark. Every cell comes from the project’s own repository or documentation on the
+      date above.
+    </p>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <td></td>
+            {codecs.map((c) => <th scope="col">{c}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {
+            rows.map(([k, ...cells]) => (
+              <tr>
+                <th scope="row">{k}</th>
+                {cells.map((c) => (
+                  <td>{c}</td>
+                ))}
+              </tr>
+            ))
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <h2>Speed</h2>
+    <p class="note">
+      Total time to process every file, so shorter is better. These are three of the tests in <a href="/#benchmarks">our benchmark</a>, which has the rest: other machines, one thread, lossy encoding and
+      HTJ2K encoding. The tests ran Grok 21.1.0, OpenHTJ2K 0.30.0 and hayro-jpeg2000 0.5.0, each one release behind
+      the table above.
+    </p>
+    {charts.map((c) => <Bars {...c} names={names} />)}
+    <p class="note">
+      On {bench.damaged.files.toLocaleString('en-US')} damaged files, PrimeJPEG never crashed or hung. The file list,
+      build scripts and per-file results are <a href={`${repo}/tree/main/bench`}>on GitHub</a>, so you can run it
+      yourself.
+    </p>
+
+    <h2>Which one should you pick?</h2>
+    {
+      versus.map((v) => (
+        <section class="feature">
+          <div>
+            <h3>PrimeJPEG or {v.name}?</h3>
+            <p>{v.what}</p>
+            <p class="sources">
+              {v.sources.map(([label, href]) => (
+                <a href={href}>{label}</a>
+              ))}
+            </p>
+          </div>
+          <div class="sides">
+            <h4>Choose {v.name} when</h4>
+            <ul>
+              {v.theirs.map((t) => (
+                <li>{t}</li>
+              ))}
+            </ul>
+            <h4>Why PrimeJPEG</h4>
+            <ul>
+              {v.ours.map((t) => (
+                <li>{t}</li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      ))
+    }
+
+    <h2>Other JPEG 2000 codecs</h2>
+    <p class="note">We have not tested these. Each is described from its own documentation.</p>
+    <div class="scroll">
+      <table class="rest">
+        <thead>
+          <tr>
+            <th scope="col">Codec</th>
+            <th scope="col">What it is</th>
+            <th scope="col">Worth knowing</th>
+          </tr>
+        </thead>
+        <tbody>
+          {
+            others.map(([name, what, note]) => (
+              <tr>
+                <th scope="row">{name}</th>
+                <td>{what}</td>
+                <td>{note}</td>
+              </tr>
+            ))
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <p class="note">
+      Other projects change, and we may have something wrong. If you maintain one of these and see a mistake, <a href={`mailto:${email}`}>tell us</a> and we will correct it.
+    </p>
+  </section>
+
+  <section class="wrap end">
+    <h2>See it on your own files.</h2>
+    <div class="actions">
+      <a class="btn" href="/#try">Try it in your browser <span class="di s" data-icon="arrow-right" aria-hidden="true"><i class="ico s" style="--i:url(/icons/arrow-right.png)"></i></span></a>
+      <a class="btn ghost" href="/docs/quickstart/">Read the quickstart</a>
+    </div>
+  </section>
+</Base>

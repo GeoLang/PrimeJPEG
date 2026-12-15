@@ -1,0 +1,491 @@
+---
+title: Decode a picture
+description: Turn a JPEG 2000 or HTJ2K file into pixels, a PNG, a NumPy array or a canvas.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+Decoding turns a JPEG 2000 file into pixels you can use. This page shows how to decode a whole picture and save or display it, how to read a file's details without decoding it, and how to handle colour and deep pixels.
+
+PrimeJPEG tells the format from the file's contents, not its name. `.jp2`, `.j2k`, `.j2c`, `.jpc`, `.jph`, `.jhc`, `.jpx` and `.jpf` all work the same way.
+
+## Decode and save as PNG
+
+<Tabs syncKey="lang">
+<TabItem label="CLI">
+
+The extension of the output picks its format: `.png`, `.tif`, `.bmp`, `.ppm` and [others](/docs/cli/decode/).
+
+```sh
+primejpeg decode picture.jp2 picture.png
+```
+
+</TabItem>
+<TabItem label="Python">
+
+`decode` returns an image that NumPy wraps without copying. From there, any imaging library can save it. This uses [Pillow](https://pillow.readthedocs.io):
+
+```sh
+pip install primejpeg numpy pillow
+```
+
+```python title="decode.py"
+import numpy as np
+import primejpeg
+from PIL import Image
+
+data = open("picture.jp2", "rb").read()
+
+image = primejpeg.decode(data)
+pixels = np.asarray(image)          # shape (height, width, channels), dtype uint8
+print(pixels.shape)
+
+Image.fromarray(pixels).save("picture.png")
+```
+
+</TabItem>
+<TabItem label="Node.js">
+
+`decode` returns the raw pixels. This saves them with [sharp](https://sharp.pixelplumbing.com):
+
+```sh
+npm install primejpeg sharp
+```
+
+```js title="decode.mjs"
+import fs from 'node:fs'
+import sharp from 'sharp'
+import primejpeg from 'primejpeg'
+
+const file = fs.readFileSync('picture.jp2')
+
+const image = await primejpeg.decode(file)
+console.log(image.width, image.height, image.channels)
+
+await sharp(image.data, {
+  raw: { width: image.width, height: image.height, channels: image.channels },
+}).toFile('picture.png')
+```
+
+</TabItem>
+<TabItem label="Browser">
+
+In a browser you draw the picture on a canvas. Ask for `colour: true`: it gives RGBA, which is what a canvas takes.
+
+```js
+import init, { Decoder } from 'primejpeg-wasm'
+
+await init()
+
+const bytes = new Uint8Array(await (await fetch('picture.jp2')).arrayBuffer())
+const image = new Decoder(bytes).decode({ colour: true })
+
+const canvas = document.querySelector('canvas')
+canvas.width = image.width
+canvas.height = image.height
+const pixels = new ImageData(new Uint8ClampedArray(image.data), image.width, image.height)
+canvas.getContext('2d').putImageData(pixels, 0, 0)
+```
+
+</TabItem>
+<TabItem label="Rust">
+
+`pixels` returns the picture as bytes. This saves them with the [image](https://crates.io/crates/image) crate:
+
+```sh
+cargo add primejpeg
+cargo add image --no-default-features --features png
+```
+
+```rust title="src/main.rs"
+use primejpeg::Document;
+use primejpeg::api::{Output, View};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let data = std::fs::read("picture.jp2")?;
+    let doc = Document::parse(&data)?;
+
+    // The whole picture, as 8-bit interleaved bytes.
+    let out = Output { components: None, bits: 8, interleaved: true, colour: false };
+    let pixels = doc.pixels(&data, &View::default(), &out)?;
+    println!("{} x {}, {} channels", pixels.width, pixels.height, pixels.channels);
+
+    // This line assumes an RGB picture. Use L8 for grey.
+    image::save_buffer("picture.png", &pixels.data, pixels.width, pixels.height, image::ColorType::Rgb8)?;
+    Ok(())
+}
+```
+
+</TabItem>
+<TabItem label="C">
+
+Ask how large the result is, allocate that, then decode into it. This writes a PPM, which needs no other library.
+
+```c title="decode.c"
+#include <stdio.h>
+#include <stdlib.h>
+#include "primejpeg.h"
+
+int main(void) {
+    pj_document *doc = NULL;
+    if (pj_open_path("picture.jp2", &doc) != PJ_OK) {
+        fprintf(stderr, "%s\n", pj_last_error());
+        return 1;
+    }
+
+    pj_decode_options options;
+    pj_decode_options_default(&options);
+
+    pj_image image;
+    size_t size = 0;
+    pj_decode_size(doc, &options, &image, &size);
+
+    uint8_t *pixels = malloc(size);
+    if (pj_decode(doc, &options, pixels, size, &image) != PJ_OK) {
+        fprintf(stderr, "%s\n", pj_last_error());
+        return 1;
+    }
+    printf("%u x %u, %u channels\n", image.width, image.height, image.channels);
+
+    /* This assumes an RGB picture. */
+    FILE *f = fopen("picture.ppm", "wb");
+    fprintf(f, "P6\n%u %u\n255\n", image.width, image.height);
+    fwrite(pixels, 1, size, f);
+    fclose(f);
+
+    free(pixels);
+    pj_close(doc);
+    return 0;
+}
+```
+
+</TabItem>
+</Tabs>
+
+## What you get back
+
+A decoded image is its size and one block of samples.
+
+| Field | Meaning |
+|---|---|
+| `width`, `height` | The size in pixels |
+| `channels` | Samples per pixel: 1 for grey, 3 for RGB, 4 with alpha |
+| `bits` | Bits per sample in the block: 8 or 16 |
+| the samples | Row by row from the top. By default the channels of each pixel sit together: `R G B R G B ...` |
+
+Two options change the layout:
+
+- **`interleaved: false`** gives one whole plane per channel instead: all of R, then all of G, then all of B.
+- **`bits: 16`** gives two bytes per sample. See [deep pixels](#pictures-deeper-than-8-bits).
+
+## Read a file's details without decoding it
+
+Reading the details is fast: it parses the header and nothing else.
+
+<Tabs syncKey="lang">
+<TabItem label="CLI">
+
+```sh
+primejpeg info picture.jp2
+```
+
+```txt title="Output"
+file: JP2 family, brand 'jp2 ', compatible 'jp2 '
+...
+image: 640x480 at 0,0
+tiles: 1x1 grid of 640x480 at 0,0
+component 0: 8 bits, sub-sampling 1x1, size 640x480
+component 1: 8 bits, sub-sampling 1x1, size 640x480
+component 2: 8 bits, sub-sampling 1x1, size 640x480
+coding: 1 layers, LRCP order, 5 levels, code-blocks 64x64, 5/3 reversible wavelet, MCT 1, modes []
+```
+
+</TabItem>
+<TabItem label="Python">
+
+```python
+info = primejpeg.info(data)
+print(info["width"], info["height"], len(info["components"]), info["colour"])
+```
+
+```txt title="Output"
+640 480 3 sRGB
+```
+
+</TabItem>
+<TabItem label="Node.js">
+
+```js
+const info = primejpeg.info(file)
+console.log(info.width, info.height, info.components.length, info.colour)
+```
+
+```txt title="Output"
+640 480 3 sRGB
+```
+
+</TabItem>
+<TabItem label="Browser">
+
+```js
+const info = new Decoder(bytes).info()
+console.log(info.width, info.height, info.components.length, info.colour)
+```
+
+```txt title="Output"
+640 480 3 sRGB
+```
+
+</TabItem>
+<TabItem label="Rust">
+
+```rust
+let info = doc.info();
+println!("{} x {}, {} components, {}", info.width, info.height, info.components.len(), info.colour);
+```
+
+```txt title="Output"
+640 x 480, 3 components, sRGB
+```
+
+</TabItem>
+<TabItem label="C">
+
+```c
+pj_info info;
+pj_get_info(doc, &info);
+printf("%u x %u, %u components\n", info.width, info.height, info.num_components);
+```
+
+```txt title="Output"
+640 x 480, 3 components
+```
+
+</TabItem>
+</Tabs>
+
+The details every library returns:
+
+| Field | Meaning |
+|---|---|
+| `format` | The file's kind: `jp2`, `jpx`, `jph`, or `j2k` for a bare codestream |
+| `width`, `height` | The size in pixels |
+| `components` | One entry per component: its size, its `precision` in bits, whether it is `signed`, and its sub-sampling (`dx`, `dy`) |
+| `tile_width`, `tile_height`, `tiles_across`, `tiles_down` | How the picture is cut into tiles |
+| `levels` | Wavelet levels. A file with 5 levels can be decoded at 1/2, 1/4, 1/8, 1/16 and 1/32 size. |
+| `layers` | Quality layers |
+| `progression` | The order the file is stored in: `LRCP`, `RLCP`, `RPCL`, `PCRL` or `CPRL` |
+| `reversible` | `true` if the file is lossless |
+| `ht` | `true` for HTJ2K |
+| `colour` | The colour space, such as `sRGB`, `greyscale`, `sYCC` or `CMYK` |
+
+Node.js and the browser spell the names in camel case: `tileWidth`, `tilesAcross`.
+
+## Colour: raw components or ready to display
+
+A JPEG 2000 file stores components. Usually they are red, green and blue, but they can be anything: YCbCr, CMYK, a palette index, or ten bands from a satellite.
+
+- **By default** Python, Node.js, the browser and Rust give you the components as they are stored. That is right for analysis, where you want the numbers.
+- **With `colour: true`** you get RGBA, 4 channels, converted through the file's own colour specification: palettes applied, YCbCr converted, ICC profiles honoured. That is right for display.
+
+Java, .NET, Go and Swift give colour by default. Set it to `false` there for raw components.
+
+<Tabs syncKey="lang">
+<TabItem label="CLI">
+
+The command-line tool converts colour for you. To keep chosen components unconverted:
+
+```sh
+primejpeg decode satellite.jp2 band.png --components 3
+```
+
+</TabItem>
+<TabItem label="Python">
+
+```python
+rgba = primejpeg.decode(data, colour=True)
+print(rgba.channels)   # 4
+```
+
+</TabItem>
+<TabItem label="Node.js">
+
+```js
+const rgba = await primejpeg.decode(file, { colour: true })
+console.log(rgba.channels) // 4
+```
+
+</TabItem>
+<TabItem label="Browser">
+
+```js
+const rgba = new Decoder(bytes).decode({ colour: true })
+console.log(rgba.channels) // 4
+```
+
+</TabItem>
+<TabItem label="Rust">
+
+```rust
+let out = Output { components: None, bits: 8, interleaved: true, colour: true };
+let rgba = doc.pixels(&data, &View::default(), &out)?;
+println!("{}", rgba.channels); // 4
+```
+
+</TabItem>
+<TabItem label="C">
+
+```c
+options.colour = true;
+pj_decode_size(doc, &options, &image, &size);   /* image.channels is now 4 */
+```
+
+</TabItem>
+</Tabs>
+
+To pick single components, pass their numbers, counting from 0: `components=[0]` in Python, `components: [0]` in JavaScript.
+
+## Pictures deeper than 8 bits
+
+Medical scans, satellite bands and cinema frames often hold 12 or 16 bits per sample. Ask for `bits: 16` and you get every bit, two bytes per sample.
+
+<Tabs syncKey="lang">
+<TabItem label="CLI">
+
+The tool keeps the file's depth when the output format can hold it. PNG and TIFF both hold 16 bits.
+
+```sh
+primejpeg decode scan.jp2 scan.tif
+```
+
+</TabItem>
+<TabItem label="Python">
+
+```python
+image = primejpeg.decode(data, bits=16)
+pixels = np.asarray(image)
+print(pixels.dtype)   # uint16
+```
+
+</TabItem>
+<TabItem label="Node.js">
+
+```js
+const image = await primejpeg.decode(file, { bits: 16 })
+console.log(image.data.constructor.name) // Uint16Array
+```
+
+</TabItem>
+<TabItem label="Browser">
+
+```js
+const image = new Decoder(bytes).decode({ bits: 16 })
+console.log(image.data.constructor.name) // Uint16Array
+```
+
+</TabItem>
+<TabItem label="Rust">
+
+```rust
+let out = Output { components: None, bits: 16, interleaved: true, colour: false };
+let pixels = doc.pixels(&data, &View::default(), &out)?;
+// pixels.data holds two bytes per sample, in the machine's byte order
+```
+
+</TabItem>
+<TabItem label="C">
+
+```c
+options.bits = 16;
+pj_decode_size(doc, &options, &image, &size);
+/* the buffer holds uint16_t samples, in the machine's byte order */
+```
+
+</TabItem>
+</Tabs>
+
+The samples keep the values the file stores. A 12-bit picture decoded at `bits: 16` has values from 0 to 4095. Check a component's `precision` in the file's details to know the range.
+
+## When a file cannot be read
+
+A file that is not JPEG 2000, or is too damaged to open, gives an error with a message that says what was wrong.
+
+<Tabs syncKey="lang">
+<TabItem label="CLI">
+
+```sh
+primejpeg decode notes.txt out.png
+```
+
+```txt title="Output"
+primejpeg: notes.txt: expected SOC at byte 0, found marker 0x6865
+```
+
+The exit code is 1.
+
+</TabItem>
+<TabItem label="Python">
+
+```python
+try:
+    primejpeg.decode(b"not a picture")
+except primejpeg.Error as error:
+    print(error)   # expected SOC at byte 0, found marker 0x6E6F
+```
+
+</TabItem>
+<TabItem label="Node.js">
+
+```js
+try {
+  await primejpeg.decode(Buffer.from('not a picture'))
+} catch (error) {
+  console.log(error.message) // expected SOC at byte 0, found marker 0x6E6F
+}
+```
+
+</TabItem>
+<TabItem label="Browser">
+
+```js
+try {
+  new Decoder(new Uint8Array([1, 2, 3]))
+} catch (error) {
+  console.log(error.message) // expected SOC at byte 0, found marker 0x0102
+}
+```
+
+</TabItem>
+<TabItem label="Rust">
+
+```rust
+match Document::parse(b"not a picture") {
+    Ok(_) => {}
+    Err(error) => println!("{error}"), // expected SOC at byte 0, found marker 0x6E6F
+}
+```
+
+</TabItem>
+<TabItem label="C">
+
+Every function returns `PJ_OK` or an error code. `pj_last_error()` gives the message.
+
+```c
+pj_document *doc = NULL;
+int code = pj_open_path("missing.jp2", &doc);
+if (code != PJ_OK) {
+    fprintf(stderr, "%d: %s\n", code, pj_last_error());
+    /* 2: missing.jp2: No such file or directory (os error 2) */
+}
+```
+
+</TabItem>
+</Tabs>
+
+A file that is only partly damaged still decodes: PrimeJPEG recovers what it can and skips the rest. To refuse damaged files instead, see [untrusted files](/docs/untrusted/).
+
+## See also
+
+- [Decode part of a picture](/docs/partial/): one area or a smaller size, without decoding the rest.
+- [Untrusted files](/docs/untrusted/): memory limits and strict decoding.
+- [The `decode` command](/docs/cli/decode/): every flag.
