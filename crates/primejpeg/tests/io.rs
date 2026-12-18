@@ -696,6 +696,7 @@ fn raw_layouts_round_trip() {
         "37,23,1,0,u",
         "37,23,3,8,u@2x2,1x1",
         "37,23,1,8,u@0x1",
+        "37,23,4000000000,8,u",
     ] {
         assert!(io::raw::Layout::parse(bad).is_err(), "{bad}");
     }

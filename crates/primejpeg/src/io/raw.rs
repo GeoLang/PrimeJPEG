@@ -57,6 +57,9 @@ impl Layout {
             })
             .collect::<Result<_>>()?;
         let count = n[2] as usize;
+        if !(1..=16384).contains(&count) {
+            return Err(bad());
+        }
         match sampling.len() {
             0 => sampling = vec![(1, 1); count],
             1 => sampling = vec![sampling[0]; count],
@@ -65,7 +68,6 @@ impl Layout {
         }
         if n[0] == 0
             || n[1] == 0
-            || !(1..=16384).contains(&count)
             || !(1..=31).contains(&n[3])
             || sampling.iter().any(|&(x, y)| x == 0 || y == 0)
         {
