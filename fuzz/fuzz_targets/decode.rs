@@ -10,7 +10,9 @@ fuzz_target!(|data: &[u8]| {
     let samples: u64 = (0..siz.components.len())
         .map(|c| siz.component_width(c) as u64 * siz.component_height(c) as u64)
         .sum();
-    if samples > 1 << 22 {
+    // Tiles are bounded too: components sampled coarsely leave room for hundreds of thousands,
+    // each a few allocations that the sanitizer makes slow.
+    if samples > 1 << 22 || siz.tile_count() > 1 << 16 {
         return;
     }
     let _ = doc.decode(data);
