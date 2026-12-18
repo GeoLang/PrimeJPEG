@@ -448,7 +448,7 @@ fn read_passes(bits: &mut BitReader) -> Result<u32> {
     Ok(37 + bits.bits(7)?)
 }
 
-type SortKey = (u64, u64, u64, u64, u64);
+type SortKey = ((u64, u64, u64, u64), (u64, u64, u64));
 
 #[derive(Clone, Copy)]
 pub(crate) struct PacketId {
@@ -466,7 +466,7 @@ pub(crate) struct OrderComponent<'a> {
 
 pub(crate) type OrderEntry = (Progression, u32, u32, usize, usize, u16);
 
-fn order(tile: &Tile, entries: &[OrderEntry]) -> Vec<PacketId> {
+fn order(tile: &Tile, entries: &[OrderEntry], limit: usize) -> Vec<PacketId> {
     let comps: Vec<OrderComponent> = tile
         .components
         .iter()
@@ -476,13 +476,17 @@ fn order(tile: &Tile, entries: &[OrderEntry]) -> Vec<PacketId> {
             dy: tc.dy,
         })
         .collect();
-    packet_order(tile.rect, &comps, entries)
+    packet_order(tile.rect, &comps, entries, limit)
 }
 
+/// The first `limit` packets in the order of `entries`. A reader passes the bytes it has,
+/// each packet taking one at least, so that layers and precincts declared by the million
+/// over a few bytes cost those bytes' worth.
 pub(crate) fn packet_order(
     rect: Rect,
     comps: &[OrderComponent],
     entries: &[OrderEntry],
+    limit: usize,
 ) -> Vec<PacketId> {
     let mut seen: HashSet<(u16, u32, usize, u32)> = HashSet::new();
     let mut out = Vec::new();
@@ -494,10 +498,10 @@ pub(crate) fn packet_order(
             .flat_map(|tc| tc.resolutions.iter());
         let count: usize = count
             .filter(|res| res.r >= rs && res.r < re)
-            .map(|res| res.precinct_count() as usize * le as usize)
+            .map(|res| res.precinct_count() as usize)
             .sum();
-        // A hint only: what a header declares is not yet checked against memory here.
-        let mut keys: Vec<(SortKey, PacketId)> = Vec::with_capacity(count.min(1 << 20));
+        // A precinct's place in the order, before its layers and after them.
+        let mut cells: Vec<(SortKey, PacketId)> = Vec::with_capacity(count.min(1 << 20));
         for (c, tc) in comps.iter().enumerate().take(ce).skip(cs) {
             for res in tc
                 .resolutions
@@ -522,36 +526,31 @@ pub(crate) fn packet_order(
                             .saturating_mul(tc.dy as u64)
                             .saturating_add(res.ay as u64)
                     };
-                    for layer in 0..le {
-                        let (l, r, c64, p64) = (layer as u64, res.r as u64, c as u64, p as u64);
-                        let key = match prog {
-                            Progression::Lrcp => (l, r, c64, p64, 0),
-                            Progression::Rlcp => (r, l, c64, p64, 0),
-                            Progression::Rpcl => (r, y, x, c64, l),
-                            Progression::Pcrl => (y, x, c64, r, l),
-                            Progression::Cprl => (c64, y, x, r, l),
-                        };
-                        keys.push((
-                            key,
-                            PacketId {
-                                layer,
-                                r: res.r,
-                                c,
-                                p,
-                            },
-                        ));
-                    }
+                    let (r, c64, p64) = (res.r as u64, c as u64, p as u64);
+                    let key = match prog {
+                        Progression::Lrcp => ((0, 0, 0, 0), (r, c64, p64)),
+                        Progression::Rlcp => ((r, 0, 0, 0), (c64, p64, 0)),
+                        Progression::Rpcl => ((r, y, x, c64), (0, 0, 0)),
+                        Progression::Pcrl => ((y, x, c64, r), (0, 0, 0)),
+                        Progression::Cprl => ((c64, y, x, r), (0, 0, 0)),
+                    };
+                    let layer = 0;
+                    let r = res.r;
+                    cells.push((key, PacketId { layer, r, c, p }));
                 }
             }
         }
-        keys.sort_by_key(|(k, _)| *k);
-        if entries.len() == 1 {
-            out.extend(keys.into_iter().map(|(_, id)| id));
-            break;
-        }
-        for (_, id) in keys {
-            if seen.insert((id.layer, id.r, id.c, id.p)) {
-                out.push(id);
+        cells.sort_by_key(|(k, _)| *k);
+        for group in cells.chunk_by(|a, b| a.0.0 == b.0.0) {
+            for layer in 0..le {
+                for &(_, id) in group {
+                    if entries.len() == 1 || seen.insert((layer, id.r, id.c, id.p)) {
+                        out.push(PacketId { layer, ..id });
+                    }
+                    if out.len() >= limit {
+                        return out;
+                    }
+                }
             }
         }
     }
@@ -895,7 +894,9 @@ fn read_tile_spans(
             })
             .collect()
     };
-    let packets = order(&tile, &entries);
+    // A packet takes a byte at least: of the tile's data, of headers packed apart, or of a
+    // length in a PLT.
+    let packets = order(&tile, &entries, data.len());
     // A decode that needs every packet is told so by no list at all.
     let lazy = need.is_some();
     let wanted = need.and_then(|need| need(&tile));

@@ -513,7 +513,7 @@ impl Plan {
             .sum::<usize>()
             * layers;
         let made = || {
-            let order = packet_order(tile.rect, &comps, &entries);
+            let order = packet_order(tile.rect, &comps, &entries, usize::MAX);
             if order.len() != total {
                 return Err(Error::invalid(
                     "encoder options",
@@ -635,10 +635,11 @@ impl Plan {
                 .scan(
                     std::collections::HashSet::new(),
                     |seen, &(p, rs, re, cs, ce, le)| {
-                        let n = packet_order(tile.rect, &comps, &[(p, rs, re, cs, ce, le)])
-                            .into_iter()
-                            .filter(|id| seen.insert((id.layer, id.r, id.c, id.p)))
-                            .count();
+                        let n =
+                            packet_order(tile.rect, &comps, &[(p, rs, re, cs, ce, le)], usize::MAX)
+                                .into_iter()
+                                .filter(|id| seen.insert((id.layer, id.r, id.c, id.p)))
+                                .count();
                         Some(n)
                     },
                 )
