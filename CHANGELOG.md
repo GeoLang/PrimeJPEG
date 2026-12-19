@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.4
+
+- A file that declares many quality layers over a few bytes of data no longer makes the decoder
+  hang or run out of memory.
+- A raw layout naming billions of components is refused before any memory is taken for it.
+- A comment is written whole up to the 65,531 bytes its segment holds, where it was cut at 65,000.
+- `libopenjp2` reports the colour space once the header is read, as OpenJPEG does, so that
+  programs which size their output from it open paletted files.
+
 ## 0.1.3
 
 - The WebAssembly package decodes on threads: `initThreads()` starts a pool of web workers when
