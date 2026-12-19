@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- PrimeJPEG is now licensed under Apache 2.0 only. Releases up to 0.1.4 stay available under MIT
+  or Apache 2.0.
+
 ## 0.1.4
 
 - A file that declares many quality layers over a few bytes of data no longer makes the decoder

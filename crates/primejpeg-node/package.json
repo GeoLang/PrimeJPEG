@@ -2,11 +2,11 @@
   "name": "primejpeg",
   "version": "0.1.4",
   "description": "The fastest open-source JPEG 2000 codec, with HTJ2K decoding, for Node.js",
-  "license": "MIT OR Apache-2.0",
+  "license": "Apache-2.0",
   "repository": "https://github.com/alam00000/PrimeJPEG",
   "main": "index.js",
   "types": "index.d.ts",
-  "files": ["index.js", "index.d.ts", "prebuilds", "LICENSE-MIT", "LICENSE-APACHE"],
+  "files": ["index.js", "index.d.ts", "prebuilds", "LICENSE"],
   "engines": { "node": ">=18" },
   "scripts": {
     "build": "node build.mjs",

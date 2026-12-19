@@ -13,7 +13,7 @@ const codecs = ['PrimeJPEG', 'Kakadu', 'OpenJPEG', 'Grok', 'OpenJPH', 'OpenHTJ2K
 
 // What each does, from its own repository and documentation on the day above. A row is its name and a cell a codec.
 const rows: [string, ...string[]][] = [
-  ['License', 'MIT or Apache 2.0', 'Proprietary, by quote', 'BSD 2-Clause', 'AGPL 3.0', 'BSD 2-Clause', 'BSD 3-Clause', 'MIT or Apache 2.0', 'MIT or Apache 2.0'],
+  ['License', 'Apache 2.0', 'Proprietary, by quote', 'BSD 2-Clause', 'AGPL 3.0', 'BSD 2-Clause', 'BSD 3-Clause', 'MIT or Apache 2.0', 'MIT or Apache 2.0'],
   ['Language', 'Rust', 'C++', 'C', 'C++', 'C++', 'C++', 'Rust', 'Rust'],
   ['Latest release', '0.1.3, Dec 2026', '8.4.1, Nov 2023 (public binaries)', '2.5.4, Sep 2025', '21.3.1, Dec 2026', '0.33.0, Nov 2026', '0.31.0, Dec 2026', '0.15.0, Dec 2026', '0.6.0, Dec 2026'],
   ['Decodes JPEG 2000', 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes', 'Yes', 'Yes'],
@@ -96,7 +96,7 @@ const versus: { name: string; what: string; theirs: string[]; ours: string[]; so
     ],
     ours: [
       `It decodes ${times(d, 'intel-classic-t8', 'grok')} faster than Grok on JPEG 2000 and ${times(d, 'intel-ht-t8', 'grok')} faster on HTJ2K, on 8 threads.`,
-      'The license is MIT or Apache 2.0, so you can ship it inside closed software.',
+      'The license is Apache 2.0, so you can ship it inside closed software.',
       'PrimeJPEG handles samples up to 32 bits. Grok stops at 16.',
       'Grok cannot encode HTJ2K to a set size. PrimeJPEG Plus can.',
     ],

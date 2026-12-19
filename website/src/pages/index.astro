@@ -7,7 +7,7 @@ import bench from '../data/bench.json';
 const repo = 'https://github.com/alam00000/PrimeJPEG';
 const title = 'PrimeJPEG: a fast JPEG 2000 and HTJ2K codec in Rust';
 const description =
-  'An open-source JPEG 2000 and HTJ2K codec written in Rust. The fastest decoder in our 10,000-file benchmark against Kakadu, OpenJPEG and Grok, with a drop-in libopenjp2. MIT or Apache 2.0.';
+  'An open-source JPEG 2000 and HTJ2K codec written in Rust. The fastest decoder in our 10,000-file benchmark against Kakadu, OpenJPEG and Grok, with a drop-in libopenjp2. Apache 2.0.';
 // Code is coloured when the site is built, in a light and a dark theme the stylesheet chooses between.
 const themes = { light: 'vitesse-light', dark: 'vitesse-dark' } as const;
 const install = 'cargo install primejpeg-cli';
@@ -72,7 +72,7 @@ const features = [
   ['save-preferences', 'Encodes too', 'Lossless or lossy. Aim for a file size or a quality, with tiles, layers and regions of interest.'],
   ['cpu', 'Fast on any machine', 'Hand-written AVX2, AVX-512 and NEON code, picked when it runs. One build covers every CPU.'],
   ['lock', 'Safe with untrusted files', 'Written in Rust, fuzzed around the clock, and you can cap how much memory a decode uses.'],
-  ['unlock', 'Free to use', 'MIT or Apache 2.0. No copyleft, no fees, ship it in anything.'],
+  ['unlock', 'Free to use', 'Apache 2.0. No copyleft, no fees, ship it in anything.'],
 ];
 
 const snippets = [
@@ -175,7 +175,7 @@ var half = doc.Decode(new DecodeOptions { Reduce = 1 });`,
 ];
 
 const compared = [
-  ['License', 'MIT or Apache 2.0', 'Proprietary', 'BSD 2-Clause', 'AGPL 3.0'],
+  ['License', 'Apache 2.0', 'Proprietary', 'BSD 2-Clause', 'AGPL 3.0'],
   ['Language', 'Rust', 'C++', 'C', 'C++'],
   ['HTJ2K', 'Decode, encode in Plus', 'Decode, encode', 'Decode', 'Decode, encode'],
   ['Deepest samples', '32-bit', 'Not stated', '31-bit', '16-bit'],
@@ -199,7 +199,7 @@ const tiers = [
   {
     name: 'PrimeJPEG',
     price: 'Free',
-    terms: 'Open source under MIT or Apache 2.0. No fees, in closed-source products too.',
+    terms: 'Open source under Apache 2.0. No fees, in closed-source products too.',
     has: [
       'Decoding of JPEG 2000, HTJ2K and Part 2',
       'JPEG 2000 encoding, lossless and lossy',
@@ -234,7 +234,7 @@ const schema = {
   url: Astro.site,
   codeRepository: repo,
   programmingLanguage: 'Rust',
-  license: 'https://spdx.org/licenses/MIT.html',
+  license: 'https://spdx.org/licenses/Apache-2.0.html',
 };
 ---
 

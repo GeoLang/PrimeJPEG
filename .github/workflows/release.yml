@@ -136,7 +136,7 @@ jobs:
           name=primejpeg-${TAG:-dev}-${{ matrix.target }}
           mkdir -p prebuilds $name/bin $name/lib $name/include
           cp crates/primejpeg-capi/include/primejpeg.h $name/include/
-          cp LICENSE-MIT LICENSE-APACHE $name/
+          cp LICENSE $name/
           case ${{ matrix.target }} in
             *windows*)
               cp $out/primejpeg_node.dll prebuilds/${{ matrix.node }}.node
@@ -181,7 +181,7 @@ jobs:
           registry-url: https://registry.npmjs.org
       - name: The package loads its own build
         run: |
-          cp LICENSE-MIT LICENSE-APACHE crates/primejpeg-node/
+          cp LICENSE crates/primejpeg-node/
           ls -l crates/primejpeg-node/prebuilds
           node -e "if (typeof require('./crates/primejpeg-node').decode !== 'function') process.exit(1)"
       - name: Publish to npm

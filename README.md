@@ -12,7 +12,7 @@
 
 A fast, memory-safe JPEG 2000 and HTJ2K codec. In our benchmarks it decodes faster than every other implementation we tested, including Kakadu, and ships a drop-in `libopenjp2` so existing OpenJPEG applications run without recompiling.
 
-This repository holds the open-source edition, dual-licensed under MIT and Apache 2.0. [PrimeJPEG Plus](#primejpeg-plus) is the commercial edition, adding HTJ2K encoding, GPU acceleration, JPIP streaming, video containers, and more.
+This repository holds the open-source edition, licensed under Apache 2.0. [PrimeJPEG Plus](#primejpeg-plus) is the commercial edition, adding HTJ2K encoding, GPU acceleration, JPIP streaming, video containers, and more.
 
 ## Table of Contents
 
@@ -315,13 +315,13 @@ Running OpenJPEG's test suite against PrimeJPEG's `libopenjp2` passes 1,754 of t
 - **Multi-threaded:** Uses every available core, as shown in the 1-thread vs. 8-thread benchmarks above.
 - **Memory-safe:** Written in Rust and continuously fuzzed, with configurable memory allocation limits for untrusted inputs.
 - **Drop-in OpenJPEG ABI:** Builds `libopenjp2` with the OpenJPEG 2.5 C API so existing binaries and builds work without code changes.
-- **Permissive licensing:** MIT or Apache 2.0, with no copyleft obligations or license fees.
+- **Permissive licensing:** Apache 2.0, with no copyleft obligations or license fees.
 
 ### Comparison
 
 | | PrimeJPEG | OpenJPEG 2.5.4 | Grok 21.1 | Kakadu 8.4 |
 |---|---|---|---|---|
-| License | MIT / Apache 2.0 | BSD 2-Clause | AGPL 3.0 | Proprietary |
+| License | Apache 2.0 | BSD 2-Clause | AGPL 3.0 | Proprietary |
 | Language | Rust | C | C++ | C++ |
 | HTJ2K decode | Yes | Yes | Yes | Yes |
 | HTJ2K encode | PrimeJPEG Plus | No | Yes | Yes |
@@ -385,11 +385,6 @@ For pricing, evaluation builds, or licensing questions, email [contact@bentopdf.
 
 ## License and Contributing
 
-Dual-licensed under either:
-
-- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
-- MIT License ([LICENSE-MIT](LICENSE-MIT))
-
-at your option. Unless explicitly stated otherwise, any contribution intentionally submitted for inclusion in PrimeJPEG is licensed as above without additional terms; see [CONTRIBUTING.md](CONTRIBUTING.md).
+Licensed under the Apache License, Version 2.0 ([LICENSE](LICENSE)). Unless explicitly stated otherwise, any contribution intentionally submitted for inclusion in PrimeJPEG is licensed as above without additional terms; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Kakadu, Grok, and OpenJPEG are trademarks or product names of their respective owners, referenced here solely for benchmark comparison.
