@@ -311,7 +311,8 @@ impl Plan {
 
         if let Some(text) = &opts.comment {
             let mut body = vec![0, 1];
-            body.extend(text.bytes().take(65000));
+            // A segment's length is 16 bits and counts itself and Rcom.
+            body.extend(text.bytes().take(65531));
             segment(&mut out, markers::COM, &body);
         }
         out

@@ -359,6 +359,17 @@ fn explicit_steps_are_written_as_given() {
 }
 
 #[test]
+fn a_comment_fills_its_segment() {
+    let opts = Options {
+        comment: Some(" ".repeat(65531)),
+        ..Options::default()
+    };
+    let bytes = encode::encode(&rgb(16, 16), &opts).unwrap();
+    let com = bytes.windows(2).position(|w| w == [0xFF, 0x64]).unwrap();
+    assert_eq!(bytes[com + 2..com + 4], [0xFF, 0xFF]);
+}
+
+#[test]
 fn extents_must_match_the_component_sizes() {
     let image = Image {
         components: vec![plane(10, 7, 8, false, 1), plane(5, 4, 8, false, 2)],
