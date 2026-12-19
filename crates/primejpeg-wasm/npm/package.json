@@ -13,7 +13,9 @@
     "primejpeg_wasm.js",
     "primejpeg_wasm.d.ts",
     "plain",
-    "threads"
+    "threads",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
   ],
   "main": "primejpeg_wasm.js",
   "types": "primejpeg_wasm.d.ts",
