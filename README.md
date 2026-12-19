@@ -6,6 +6,10 @@
 
 <p align="center">PrimeJPEG is made by the BentoPDF team and is one of its product offerings.</p>
 
+<p align="center">
+  <a href="https://github.com/sponsors/alam00000"><img src="https://img.shields.io/github/sponsors/alam00000?label=Sponsor&logo=githubsponsors" alt="Sponsor"></a>
+</p>
+
 A fast, memory-safe JPEG 2000 and HTJ2K codec. In our benchmarks it decodes faster than every other implementation we tested, including Kakadu, and ships a drop-in `libopenjp2` so existing OpenJPEG applications run without recompiling.
 
 This repository holds the open-source edition, dual-licensed under MIT and Apache 2.0. [PrimeJPEG Plus](#primejpeg-plus) is the commercial edition, adding HTJ2K encoding, GPU acceleration, JPIP streaming, video containers, and more.
