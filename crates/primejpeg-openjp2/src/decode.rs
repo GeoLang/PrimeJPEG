@@ -555,7 +555,7 @@ fn check_channels(doc: &Document) -> Result<(), String> {
     Ok(())
 }
 
-fn colour(doc: &Document, data: &[u8], image: &mut Image, header: bool) {
+fn colour(doc: &Document, data: &[u8], image: &mut Image) {
     let Some(jp2) = &doc.jp2 else {
         return;
     };
@@ -567,7 +567,6 @@ fn colour(doc: &Document, data: &[u8], image: &mut Image, header: bool) {
     let first = colours
         .iter()
         .find(|c| matches!(c, Colour::Enumerated { .. } | Colour::Icc { method: 2, .. }));
-    let palette = jp2.codestream_headers.iter().any(|h| h.palette.is_some());
     let space = match first {
         Some(Colour::Enumerated { space, .. }) => match space {
             16 => CLRSPC_SRGB,
@@ -579,9 +578,7 @@ fn colour(doc: &Document, data: &[u8], image: &mut Image, header: bool) {
         },
         _ => CLRSPC_UNKNOWN,
     };
-    if !header || space != CLRSPC_UNKNOWN && !palette {
-        image.color_space = space;
-    }
+    image.color_space = space;
     if !image.icc_profile_buf.is_null() {
         return;
     }
@@ -681,7 +678,7 @@ fn fill(c: &mut Codec, image: &mut Image, area: [u32; 4], outs: Vec<Out>) -> Res
             alpha: o.alpha,
         };
     }
-    colour(doc, s.bytes(), image, false);
+    colour(doc, s.bytes(), image);
     Ok(())
 }
 
@@ -808,7 +805,7 @@ pub unsafe extern "C" fn opj_read_header(
             k.factor = 0;
         }
         update_dims(im);
-        colour(&doc, &data, im, true);
+        colour(&doc, &data, im);
         for i in 0..n {
             // SAFETY: `i` is below the `n` components allocated above.
             let k = unsafe { &mut *comps.add(i) };

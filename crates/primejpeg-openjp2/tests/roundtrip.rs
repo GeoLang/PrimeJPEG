@@ -207,6 +207,35 @@ unsafe fn decode(format: i32, bytes: Vec<u8>) -> Vec<Vec<i32>> {
     }
 }
 
+/// The colour space is known once the header is read, as in OpenJPEG from 2.5.1: programs size
+/// their output from it before they decode.
+#[test]
+fn the_header_reports_the_colour_space() {
+    // SAFETY: as inside `encode`.
+    let mut bytes = unsafe { encode(CODEC_JP2, false, false) };
+    let colr = bytes.windows(4).position(|w| w == b"colr").unwrap();
+    // An enumerated space this API has no name for.
+    bytes[colr + 7..colr + 11].copy_from_slice(&19u32.to_be_bytes());
+    let mut input = Mem { data: bytes, at: 0 };
+    // SAFETY: the API is used as its header describes; every pointer is to a live local or comes
+    // from the library.
+    unsafe {
+        let codec = opj_create_decompress(CODEC_JP2);
+        let mut p = MaybeUninit::<DParameters>::uninit();
+        opj_set_default_decoder_parameters(p.as_mut_ptr());
+        assert_eq!(opj_setup_decoder(codec, p.as_mut_ptr()), 1);
+        let s = opj_stream_create(1 << 16, 1);
+        opj_stream_set_read_function(s, Some(read));
+        opj_stream_set_user_data(s, (&mut input as *mut Mem).cast(), None);
+        let mut image: *mut Image = ptr::null_mut();
+        assert_eq!(opj_read_header(s, codec, &mut image), 1);
+        assert_eq!((*image).color_space, CLRSPC_UNKNOWN);
+        opj_image_destroy(image);
+        opj_stream_destroy(s);
+        opj_destroy_codec(codec);
+    }
+}
+
 /// Where marker `m` first stands in `bytes`, after `from`.
 fn marker(bytes: &[u8], m: u8, from: usize) -> Option<usize> {
     let at = bytes[from..].windows(2).position(|w| w == [0xFF, m])?;
