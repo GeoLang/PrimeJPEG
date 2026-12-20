@@ -5,7 +5,7 @@ description: Run programs built for OpenJPEG on PrimeJPEG, without rebuilding th
 
 If you already use OpenJPEG, you can switch to PrimeJPEG without touching your code. PrimeJPEG builds its own `libopenjp2` with the same functions and the same file name. Install it, and programs that load OpenJPEG load PrimeJPEG instead.
 
-In our [benchmark](/#benchmarks) the same programs then decode JPEG 2000 files 1.5 to 2 times faster.
+In our [benchmark](/#benchmarks) the same programs then decode HTJ2K and JPEG 2000 files 3.2 to 4.6 times faster (on 8 threads).
 
 ## Before you begin
 

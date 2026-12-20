@@ -54,7 +54,11 @@ const charts = workloads.flatMap((w) =>
 // From the Intel runs in bench.json and the damaged-file table in the README.
 const d = (bench.decode as any)['intel-classic-t8'].vals;
 const e = (bench.encode as any)['intel-lossless-t1'].vals;
-// Native PrimeJPEG against OpenJPEG on 8 threads, for the OpenJPEG section.
+// Drop-in and native PrimeJPEG against OpenJPEG on 8 threads, for the OpenJPEG section.
+const dropin = ['intel-ht-t8', 'intel-classic-t8'].map((k) => {
+  const v = (bench.decode as any)[k].vals;
+  return (v.openjpeg / v['primejpeg-openjp2']).toFixed(1);
+});
 const native = ['intel-classic-t8', 'intel-ht-t8'].map((k) => {
   const v = (bench.decode as any)[k].vals;
   return (v.openjpeg / v.primejpeg).toFixed(1);
@@ -405,8 +409,8 @@ const schema = {
             <dd>of OpenJPEG’s own tests pass*</dd>
           </div>
           <div>
-            <dt>1.5 to 2×</dt>
-            <dd>faster than OpenJPEG on JPEG 2000, as a drop-in</dd>
+            <dt>{dropin[0]} to {dropin[1]}×</dt>
+            <dd>faster than OpenJPEG on HTJ2K and JPEG 2000, as a drop-in (8 threads)</dd>
           </div>
           <div>
             <dt>{native[0]} to {native[1]}×</dt>

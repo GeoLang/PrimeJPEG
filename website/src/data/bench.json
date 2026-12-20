@@ -16,7 +16,7 @@
    "n": 8258,
    "vals": {
     "primejpeg": 1478.99,
-    "primejpeg-openjp2": 2038.17,
+    "primejpeg-openjp2": 1693.78,
     "kakadu-fastest": 1784.14,
     "openjpeg": 3183.75,
     "grok": 1932.34,
@@ -29,7 +29,7 @@
    "n": 8258,
    "vals": {
     "primejpeg": 236.22,
-    "primejpeg-openjp2": 765.82,
+    "primejpeg-openjp2": 335.4,
     "kakadu-fastest": 292.25,
     "openjpeg": 1553.42,
     "grok": 459.7,
@@ -41,7 +41,7 @@
    "n": 1591,
    "vals": {
     "primejpeg": 46.7,
-    "primejpeg-openjp2": 153.74,
+    "primejpeg-openjp2": 90.01,
     "kakadu-fastest": 60.01,
     "openjpeg": 299.87,
     "grok": 103.75,
@@ -54,7 +54,7 @@
    "n": 1591,
    "vals": {
     "primejpeg": 13.64,
-    "primejpeg-openjp2": 128.53,
+    "primejpeg-openjp2": 37.5,
     "kakadu-fastest": 21.92,
     "openjpeg": 121.22,
     "grok": 39.82,
@@ -66,7 +66,7 @@
    "n": 8258,
    "vals": {
     "primejpeg": 1261.43,
-    "primejpeg-openjp2": 1589.4,
+    "primejpeg-openjp2": 1419.18,
     "kakadu-fastest": 1664.85,
     "openjpeg": 2922.52,
     "grok": 1803.08,
@@ -79,7 +79,7 @@
    "n": 8258,
    "vals": {
     "primejpeg": 185.19,
-    "primejpeg-openjp2": 470.56,
+    "primejpeg-openjp2": 256.84,
     "kakadu-fastest": 246.07,
     "openjpeg": 738.9,
     "grok": 359.41,
@@ -91,7 +91,7 @@
    "n": 1591,
    "vals": {
     "primejpeg": 37.06,
-    "primejpeg-openjp2": 96.02,
+    "primejpeg-openjp2": 68.74,
     "kakadu-fastest": 46.03,
     "openjpeg": 236.99,
     "grok": 72.56,
@@ -104,7 +104,7 @@
    "n": 1591,
    "vals": {
     "primejpeg": 8.79,
-    "primejpeg-openjp2": 67.31,
+    "primejpeg-openjp2": 23.96,
     "kakadu-fastest": 14.32,
     "openjpeg": 71.5,
     "grok": 26.96,
