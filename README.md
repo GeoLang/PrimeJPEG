@@ -385,6 +385,8 @@ For pricing, evaluation builds, or licensing questions, email [contact@bentopdf.
 
 ## License and Contributing
 
-Licensed under the Apache License, Version 2.0 ([LICENSE](LICENSE)). Unless explicitly stated otherwise, any contribution intentionally submitted for inclusion in PrimeJPEG is licensed as above without additional terms; see [CONTRIBUTING.md](CONTRIBUTING.md).
+Copyright 2026 Abdullah Alam (BentoPDF) and contributors.
+
+Licensed under the Apache License, Version 2.0 ([LICENSE](LICENSE)); see [NOTICE](NOTICE). Unless explicitly stated otherwise, any contribution intentionally submitted for inclusion in PrimeJPEG is licensed as above without additional terms; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Kakadu, Grok, and OpenJPEG are trademarks or product names of their respective owners, referenced here solely for benchmark comparison.

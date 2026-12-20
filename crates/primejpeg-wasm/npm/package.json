@@ -4,6 +4,12 @@
   "description": "The fastest open-source JPEG 2000 codec, with HTJ2K decoding, as WebAssembly",
   "version": "0.0.0",
   "license": "Apache-2.0",
+  "author": {
+    "name": "Abdullah Alam",
+    "email": "alam@bentopdf.com",
+    "url": "https://primejpeg.bentopdf.com"
+  },
+  "homepage": "https://primejpeg.bentopdf.com",
   "repository": {
     "type": "git",
     "url": "https://github.com/alam00000/PrimeJPEG"
@@ -14,7 +20,8 @@
     "primejpeg_wasm.d.ts",
     "plain",
     "threads",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "main": "primejpeg_wasm.js",
   "types": "primejpeg_wasm.d.ts",

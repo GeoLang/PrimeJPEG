@@ -9,9 +9,11 @@ description = "The fastest open-source JPEG 2000 codec, with HTJ2K decoding"
 readme = "README.md"
 keywords = ["jpeg2000", "htj2k", "j2k", "jp2", "codec"]
 license = "Apache-2.0"
+authors = [{ name = "Abdullah Alam", email = "alam@bentopdf.com" }]
 requires-python = ">=3.11"
 
 [project.urls]
+Homepage = "https://primejpeg.bentopdf.com"
 Repository = "https://github.com/alam00000/PrimeJPEG"
 
 [tool.maturin]

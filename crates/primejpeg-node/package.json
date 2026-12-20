@@ -3,10 +3,16 @@
   "version": "0.1.4",
   "description": "The fastest open-source JPEG 2000 codec, with HTJ2K decoding, for Node.js",
   "license": "Apache-2.0",
+  "author": {
+    "name": "Abdullah Alam",
+    "email": "alam@bentopdf.com",
+    "url": "https://primejpeg.bentopdf.com"
+  },
+  "homepage": "https://primejpeg.bentopdf.com",
   "repository": "https://github.com/alam00000/PrimeJPEG",
   "main": "index.js",
   "types": "index.d.ts",
-  "files": ["index.js", "index.d.ts", "prebuilds", "LICENSE"],
+  "files": ["index.js", "index.d.ts", "prebuilds", "LICENSE", "NOTICE"],
   "engines": { "node": ">=18" },
   "scripts": {
     "build": "node build.mjs",
