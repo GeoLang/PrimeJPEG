@@ -42,11 +42,28 @@ unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn calloc(count: usize, size: usize) -> *mut c_void;
     fn free(p: *mut c_void);
+    #[cfg(target_os = "linux")]
+    fn madvise(addr: *mut c_void, len: usize, advice: c_int) -> c_int;
 }
 
 pub(crate) fn alloc<T>(n: usize) -> *mut T {
     // SAFETY: the C allocator, whose result may be null.
     unsafe { calloc(n.max(1), size_of::<T>()).cast() }
+}
+
+/// Allocates `n` uninitialized `T` elements via `malloc` so decoding writes the full buffer
+/// directly without an upfront zero-fill pass; requests transparent huge pages on Linux.
+pub(crate) fn alloc_uninit<T>(n: usize) -> *mut T {
+    let bytes = n.max(1).saturating_mul(size_of::<T>());
+    // SAFETY: the C allocator, whose result may be null.
+    let p = unsafe { malloc(bytes) };
+    #[cfg(target_os = "linux")]
+    if !p.is_null() && bytes >= (2 << 20) {
+        const MADV_HUGEPAGE: c_int = 14;
+        // SAFETY: `p` was just allocated with `bytes` bytes via `malloc`.
+        unsafe { madvise(p, bytes, MADV_HUGEPAGE) };
+    }
+    p.cast()
 }
 
 pub(crate) unsafe fn release<T>(p: *mut T) {

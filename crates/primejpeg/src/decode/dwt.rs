@@ -1011,6 +1011,14 @@ pub(crate) struct Rows<T> {
     len: usize,
 }
 
+impl<T> Clone for Rows<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Rows<T> {}
+
 // SAFETY: a `Rows` stands for the `&mut [T]` it was made from, which may go to another thread when
 // `T` may.
 unsafe impl<T: Send> Send for Rows<T> {}

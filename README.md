@@ -142,10 +142,10 @@ Total time in seconds (lower is better).
 
 | | **PrimeJPEG** | **PrimeJPEG as OpenJPEG** | Kakadu | OpenJPEG | Grok | OpenHTJ2K | j2k | hayro |
 |---|---|---|---|---|---|---|---|---|
-| AMD, 1 thread | **1,261 s** | **1,589 s** | 1,665 s | 2,923 s | 1,803 s | 1,938 s | 1,409 s | 2,316 s |
-| AMD, 8 threads | **185 s** | **471 s** | 246 s | 739 s | 359 s | 533 s | 318 s | – |
-| Intel, 1 thread | **1,479 s** | **2,038 s** | 1,784 s | 3,184 s | 1,932 s | 2,116 s | 1,651 s | 2,891 s |
-| Intel, 8 threads | **236 s** | **766 s** | 292 s | 1,553 s | 460 s | 706 s | 440 s | – |
+| AMD, 1 thread | **1,261 s** | **1,419 s** | 1,665 s | 2,923 s | 1,803 s | 1,938 s | 1,409 s | 2,316 s |
+| AMD, 8 threads | **185 s** | **257 s** | 246 s | 739 s | 359 s | 533 s | 318 s | – |
+| Intel, 1 thread | **1,479 s** | **1,694 s** | 1,784 s | 3,184 s | 1,932 s | 2,116 s | 1,651 s | 2,891 s |
+| Intel, 8 threads | **236 s** | **335 s** | 292 s | 1,553 s | 460 s | 706 s | 440 s | – |
 
 OpenJPH only decodes HTJ2K; hayro-jpeg2000 is single-threaded.
 
@@ -153,10 +153,10 @@ OpenJPH only decodes HTJ2K; hayro-jpeg2000 is single-threaded.
 
 | | **PrimeJPEG** | **PrimeJPEG as OpenJPEG** | Kakadu | OpenJPEG | Grok | OpenJPH | OpenHTJ2K | j2k |
 |---|---|---|---|---|---|---|---|---|
-| AMD, 1 thread | **37 s** | **96 s** | 46 s | 237 s | 73 s | 68 s | 87 s | 92 s |
-| AMD, 8 threads | **8.8 s** | **67 s** | 14 s | 72 s | 27 s | – | 43 s | 34 s |
-| Intel, 1 thread | **47 s** | **154 s** | 60 s | 300 s | 104 s | 85 s | 114 s | 132 s |
-| Intel, 8 threads | **14 s** | **129 s** | 22 s | 121 s | 40 s | – | 73 s | 49 s |
+| AMD, 1 thread | **37 s** | **69 s** | 46 s | 237 s | 73 s | 68 s | 87 s | 92 s |
+| AMD, 8 threads | **8.8 s** | **24 s** | 14 s | 72 s | 27 s | – | 43 s | 34 s |
+| Intel, 1 thread | **47 s** | **90 s** | 60 s | 300 s | 104 s | 85 s | 114 s | 132 s |
+| Intel, 8 threads | **14 s** | **37 s** | 22 s | 121 s | 40 s | – | 73 s | 49 s |
 
 hayro-jpeg2000 does not support HTJ2K; OpenJPH is single-threaded.
 
@@ -164,10 +164,10 @@ hayro-jpeg2000 does not support HTJ2K; OpenJPH is single-threaded.
 
 | | **PrimeJPEG** | **PrimeJPEG as OpenJPEG** | Kakadu | OpenJPEG | Grok | OpenHTJ2K | j2k |
 |---|---|---|---|---|---|---|---|
-| AMD, 1 thread | **249 s** | **298 s** | 316 s | 423 s | 339 s | 378 s | 247 s |
-| AMD, 8 threads | **44 s** | **94 s** | 59 s | 138 s | 83 s | 134 s | 67 s |
-| Intel, 1 thread | **291 s** | **360 s** | 334 s | 464 s | 355 s | 431 s | 280 s |
-| Intel, 8 threads | **56 s** | **130 s** | 69 s | 238 s | 107 s | 198 s | 87 s |
+| AMD, 1 thread | **249 s** | **258 s** | 316 s | 423 s | 339 s | 378 s | 247 s |
+| AMD, 8 threads | **44 s** | **47 s** | 59 s | 138 s | 83 s | 134 s | 67 s |
+| Intel, 1 thread | **291 s** | **307 s** | 334 s | 464 s | 355 s | 431 s | 280 s |
+| Intel, 8 threads | **56 s** | **62 s** | 69 s | 238 s | 107 s | 198 s | 87 s |
 
 Decoded at 1/4 width and height. hayro-jpeg2000 does not support reduced-resolution decoding.
 
@@ -175,10 +175,10 @@ Decoded at 1/4 width and height. hayro-jpeg2000 does not support reduced-resolut
 
 | | **PrimeJPEG** | **PrimeJPEG as OpenJPEG** | Kakadu | OpenJPEG | Grok | OpenJPH | OpenHTJ2K | j2k |
 |---|---|---|---|---|---|---|---|---|
-| AMD, 1 thread | **5.5 s** | **12 s** | 7.2 s | 23 s | 11 s | 11 s | 17 s | 7.8 s |
-| AMD, 8 threads | **2.9 s** | **10 s** | 4.9 s | 11 s | 8.0 s | – | 15 s | 5.2 s |
-| Intel, 1 thread | **6.8 s** | **17 s** | 8.9 s | 29 s | 14 s | 16 s | 27 s | 10 s |
-| Intel, 8 threads | **4.3 s** | **18 s** | 6.7 s | 20 s | 11 s | – | 28 s | 8.1 s |
+| AMD, 1 thread | **5.5 s** | **7.9 s** | 7.2 s | 23 s | 11 s | 11 s | 17 s | 7.8 s |
+| AMD, 8 threads | **2.9 s** | **4.6 s** | 4.9 s | 11 s | 8.0 s | – | 15 s | 5.2 s |
+| Intel, 1 thread | **6.8 s** | **10 s** | 8.9 s | 29 s | 14 s | 16 s | 27 s | 10 s |
+| Intel, 8 threads | **4.3 s** | **6.8 s** | 6.7 s | 20 s | 11 s | – | 28 s | 8.1 s |
 
 Decoded at 1/4 width and height; OpenJPH is single-threaded.
 
@@ -186,10 +186,10 @@ Decoded at 1/4 width and height; OpenJPH is single-threaded.
 
 | | **PrimeJPEG** | **PrimeJPEG as OpenJPEG** | Kakadu | OpenJPEG | Grok | OpenHTJ2K | j2k |
 |---|---|---|---|---|---|---|---|
-| AMD, 1 thread | **93 s** | **111 s** | 122 s | 204 s | 138 s | 156 s | 130 s |
-| AMD, 8 threads | **20 s** | **40 s** | 28 s | 94 s | 44 s | 73 s | 37 s |
-| Intel, 1 thread | **108 s** | **138 s** | 133 s | 249 s | 152 s | 186 s | 152 s |
-| Intel, 8 threads | **26 s** | **67 s** | 34 s | 143 s | 58 s | 113 s | 51 s |
+| AMD, 1 thread | **93 s** | **102 s** | 122 s | 204 s | 138 s | 156 s | 130 s |
+| AMD, 8 threads | **20 s** | **26 s** | 28 s | 94 s | 44 s | 73 s | 37 s |
+| Intel, 1 thread | **108 s** | **122 s** | 133 s | 249 s | 152 s | 186 s | 152 s |
+| Intel, 8 threads | **26 s** | **35 s** | 34 s | 143 s | 58 s | 113 s | 51 s |
 
 Center 1024 × 1024 crop of images at least 2048 × 2048. OpenJPH and hayro-jpeg2000 do not support region decoding.
 
@@ -197,7 +197,7 @@ Center 1024 × 1024 crop of images at least 2048 × 2048. OpenJPH and hayro-jpeg
 
 | | **PrimeJPEG** | **PrimeJPEG as OpenJPEG** | Kakadu | OpenJPEG | Grok | OpenJPH | OpenHTJ2K | j2k | hayro |
 |---|---|---|---|---|---|---|---|---|---|
-| Median peak memory | **10 MB** | **62 MB** | 9 MB | 43 MB | 35 MB | 10 MB | 20 MB | 36 MB | 81 MB |
+| Median peak memory | **10 MB** | **40 MB** | 9 MB | 43 MB | 35 MB | 10 MB | 20 MB | 36 MB | 81 MB |
 | Files decoded | **10,000 of 10,000** | **9,998 of 10,000** | 9,999 of 10,000 | 9,997 of 10,000 | 9,963 of 10,000 | 1,598 of 1,598 | 9,998 of 10,000 | 9,875 of 10,000 | 8,399 of 8,402 |
 | Matches majority output | **9,998 of 10,000** | **9,996 of 9,996** | 9,699 of 9,997 | 9,995 of 9,995 | 9,905 of 9,961 | 1,598 of 1,598 | 9,995 of 9,996 | 8,465 of 8,778 | 6,363 of 6,388 |
 

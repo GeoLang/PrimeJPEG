@@ -339,6 +339,22 @@ impl Document {
         image::decode(cs, bytes, reduce, area).map(|(image, _)| image)
     }
 
+    /// Decodes `view` straight into caller-owned component `planes` matching
+    /// [`Document::view_size`], skipping intermediate row buffers and copies, and returns any
+    /// skipped damage warnings.
+    pub fn decode_view_planes(
+        &self,
+        file: &[u8],
+        view: &View,
+        planes: &mut [&mut [i32]],
+    ) -> Result<Vec<Error>> {
+        let area = self.window(view.region)?;
+        let doc = self.narrow(file, view);
+        let cs = &doc.codestream;
+        let damage = image::decode_planes(cs, doc.codestream_bytes(file), view.reduce, area, planes)?;
+        Ok(cs.warnings.iter().cloned().chain(damage).collect())
+    }
+
     /// Like `decode_view`, with the file's colour handling applied.
     pub fn render_view(&self, file: &[u8], view: &View) -> Result<Rendered> {
         let area = self.window(view.region)?;

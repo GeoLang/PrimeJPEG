@@ -277,7 +277,7 @@ fn inside() -> bool {
     // Whether this is one of the pool's threads is asked of the pool: without threads rayon
     // makes the first thread that uses it a worker of its own, global pool, for good.
     if cfg!(target_family = "wasm") {
-        let pooled = || matches!(POOL.get(), Some(Some(p)) if p.current_thread_index().is_some());
+        let pooled = || matches!(POOL.get(), Some((_, Some(p))) if p.current_thread_index().is_some());
         return SPAWN.get().is_none() || SERIAL.get() || pooled();
     }
     rayon::current_thread_index().is_some() && (SERIAL.get() || !alone())
@@ -293,11 +293,20 @@ pub fn set_spawner(spawn: impl Fn(Box<dyn FnOnce() + Send>) + Send + Sync + 'sta
     let _ = SPAWN.set(Box::new(spawn));
 }
 
-pub(crate) fn parallel_with<R: Send>(threads: Option<usize>, f: impl FnOnce() -> R + Send) -> R {
-    thread_local! {
-        static POOLS: std::cell::RefCell<Vec<(usize, std::sync::Arc<rayon::ThreadPool>)>> =
-            const { std::cell::RefCell::new(Vec::new()) };
+struct ActiveGuard;
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        ACTIVE.fetch_sub(1, Ordering::Relaxed);
     }
+}
+
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+static POOLS: std::sync::Mutex<Vec<(usize, std::sync::Arc<rayon::ThreadPool>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn parallel_with<R: Send>(threads: Option<usize>, f: impl FnOnce() -> R + Send) -> R {
     // WebAssembly has the shared pool or the calling thread, and no pools of other sizes.
     if cfg!(target_family = "wasm") {
         return match threads {
@@ -305,40 +314,46 @@ pub(crate) fn parallel_with<R: Send>(threads: Option<usize>, f: impl FnOnce() ->
             _ => parallel(f),
         };
     }
-    if !inside()
-        && let Some(n) = threads
-    {
-        let pool = POOLS.with(|p| {
-            let mut p = p.borrow_mut();
-            if let Some((_, pool)) = p.iter().find(|(k, _)| *k == n) {
-                return Some(pool.clone());
-            }
-            let pool = std::sync::Arc::new(
-                rayon::ThreadPoolBuilder::new()
-                    .num_threads(n)
-                    .stack_size(STACK)
-                    .build()
-                    .ok()?,
-            );
-            p.push((n, pool.clone()));
-            Some(pool)
-        });
-        if let Some(pool) = pool {
-            return pool.install(f);
-        }
+    let Some(n) = threads else {
+        return parallel(f);
+    };
+    if n <= 1 {
+        return serial(f);
     }
-    parallel(f)
+    if inside() {
+        return f();
+    }
+    let (default_n, default_pool) = shared_pool();
+    if n == *default_n {
+        return run_in_pool(default_pool.as_ref(), *default_n, f);
+    }
+    let pool = {
+        let mut pools = POOLS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, pool)) = pools.iter().find(|(k, _)| *k == n) {
+            Some(pool.clone())
+        } else {
+            let built = rayon::ThreadPoolBuilder::new()
+                .num_threads(n)
+                .stack_size(STACK)
+                .spawn_handler(relay(n))
+                .build()
+                .ok()
+                .map(std::sync::Arc::new);
+            if let Some(pool) = &built {
+                pools.push((n, pool.clone()));
+            }
+            built
+        }
+    };
+    run_in_pool(pool.as_deref(), n, f)
 }
 
 // No pool for one thread: the caller is that thread, and starting another to hand the work
 // to would only add the time that takes.
-static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+static POOL: OnceLock<(usize, Option<rayon::ThreadPool>)> = OnceLock::new();
 
-pub(crate) fn parallel<R: Send>(f: impl FnOnce() -> R + Send) -> R {
-    if inside() {
-        return f();
-    }
-    let pool = POOL.get_or_init(|| {
+fn shared_pool() -> &'static (usize, Option<rayon::ThreadPool>) {
+    POOL.get_or_init(|| {
         let n = match THREADS.load(Ordering::Relaxed) {
             usize::MAX => std::env::var("PRIMEJPEG_THREADS")
                 .ok()
@@ -346,9 +361,7 @@ pub(crate) fn parallel<R: Send>(f: impl FnOnce() -> R + Send) -> R {
                 .unwrap_or(0),
             n => n,
         };
-        // As many as the pool would take by itself, counted here for `relay`.
-        let told = n;
-        let n = match told {
+        let n = match n {
             0 => std::env::var("RAYON_NUM_THREADS")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -357,8 +370,12 @@ pub(crate) fn parallel<R: Send>(f: impl FnOnce() -> R + Send) -> R {
                 .unwrap_or(1),
             n => n,
         };
-        let pool = rayon::ThreadPoolBuilder::new().stack_size(STACK);
-        let pool = pool.num_threads(n);
+        if SPAWN.get().is_none() && n <= 1 {
+            return (1, None);
+        }
+        let pool = rayon::ThreadPoolBuilder::new()
+            .stack_size(STACK)
+            .num_threads(n);
         let built = match SPAWN.get() {
             Some(spawn) => pool
                 .spawn_handler(|t| {
@@ -366,15 +383,40 @@ pub(crate) fn parallel<R: Send>(f: impl FnOnce() -> R + Send) -> R {
                     Ok(())
                 })
                 .build(),
-            None if n == 1 => return None,
             None => pool.spawn_handler(relay(n)).build(),
         };
-        Some(built.expect("thread pool"))
-    });
-    match pool {
-        Some(pool) => pool.install(f),
-        None => serial(f),
+        (n, Some(built.expect("thread pool")))
+    })
+}
+
+fn run_in_pool<R: Send>(
+    pool: Option<&rayon::ThreadPool>,
+    n: usize,
+    f: impl FnOnce() -> R + Send,
+) -> R {
+    let Some(pool) = pool else {
+        return serial(f);
+    };
+    let prev = ACTIVE.fetch_add(1, Ordering::Relaxed);
+    let _guard = ActiveGuard;
+    if prev >= n {
+        return serial(f);
     }
+    pool.install(f)
+}
+
+pub(crate) fn parallel<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    if inside() {
+        return f();
+    }
+    let (n, pool) = shared_pool();
+    if cfg!(target_family = "wasm") {
+        return match pool {
+            Some(pool) => pool.install(f),
+            None => serial(f),
+        };
+    }
+    run_in_pool(pool.as_ref(), *n, f)
 }
 
 type Unstarted = std::sync::Arc<std::sync::Mutex<Vec<rayon::ThreadBuilder>>>;

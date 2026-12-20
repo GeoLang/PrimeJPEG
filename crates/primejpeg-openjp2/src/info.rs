@@ -212,9 +212,7 @@ pub unsafe extern "C" fn opj_get_cstr_index(p: *mut c_void) -> *mut CodestreamIn
     for t in 0..tiles {
         let parts: Vec<TpIndex> = doc
             .codestream
-            .tile_parts
-            .iter()
-            .filter(|tp| tp.tile as u32 == t)
+            .parts(t)
             .map(|tp| TpIndex {
                 start_pos: base + tp.offset as i64,
                 end_header: base + tp.data.start as i64,

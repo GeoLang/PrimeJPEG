@@ -74,6 +74,30 @@ fn flat_cuts(preps: &[Prep], odd: &[Prep], band: Rect, threads: usize) -> Vec<Re
 /// Cuts being decoded at a time when several threads decode them.
 const OPEN: usize = 2;
 
+#[derive(Clone, Copy)]
+struct Planes<'a> {
+    specs: &'a [OutputSpec],
+    rows: &'a [Rows<i32>],
+}
+
+fn zero_rect(cs: &Codestream, reduce: u32, pl: Planes<'_>, rect: Rect) {
+    if rect.is_empty() {
+        return;
+    }
+    let sub = output_specs(cs, reduce, rect);
+    for ((s, base), dst) in sub.iter().zip(pl.specs).zip(pl.rows) {
+        let (w, h) = (s.width as usize, s.height as usize);
+        if w == 0 || h == 0 {
+            continue;
+        }
+        let dx = (s.ox - base.ox) as usize;
+        let dy = (s.oy - base.oy) as usize;
+        for y in 0..h {
+            dst.segment(dx, dy + y, w).fill(0);
+        }
+    }
+}
+
 /// The cuts of a row of tiles without wavelet levels, decoded [`OPEN`] at a time and handed on
 /// in order: while one cut is finished and taken by the sink, the threads have the
 /// code-blocks of the next to decode, so none waits at the end of a cut.
@@ -83,7 +107,8 @@ struct Cuts<'r, 's> {
     odd: &'r [Prep<'r>],
     cuts: &'r [Rect],
     reduce: u32,
-    /// The rows of the open cuts, by cut round a ring.
+    planes: Option<Planes<'r>>,
+    /// The rows of the open cuts, by cut round a ring (unused when writing directly to `planes`).
     lanes: Vec<Mutex<Out>>,
     done: Vec<AtomicBool>,
     hand: Mutex<Hand<'s>>,
@@ -109,6 +134,15 @@ impl Cuts<'_, '_> {
 
     fn cut(&self, k: usize) -> Result<()> {
         let part = self.cuts[k];
+        if let Some(pl) = self.planes {
+            return self
+                .preps
+                .par_iter()
+                .chain(self.odd)
+                .map(|p| p.finish(self.cs, part, pl.specs, pl.rows))
+                .collect::<Result<Vec<()>>>()
+                .map(|_| ());
+        }
         let specs = output_specs(self.cs, self.reduce, part);
         // The cut that had these rows before has been handed on, so no one else holds them.
         let mut lane = sched::lock(&self.lanes[k % OPEN]);
@@ -138,7 +172,7 @@ impl Cuts<'_, '_> {
             let mut h = sched::lock(&self.hand);
             while h.next < n && self.done[h.next].load(SeqCst) {
                 let k = h.next;
-                if h.sent.is_ok() && !self.stop.load(SeqCst) {
+                if self.planes.is_none() && h.sent.is_ok() && !self.stop.load(SeqCst) {
                     h.sent = (h.sink)(&mut sched::lock(&self.lanes[k % OPEN]));
                 }
                 if h.sent.is_err() {
@@ -156,27 +190,35 @@ impl Cuts<'_, '_> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn overlapped(
     cs: &Codestream,
     preps: &[Prep],
     odd: &[Prep],
     cuts: &[Rect],
     reduce: u32,
+    planes: Option<Planes<'_>>,
     out: &mut Out,
     sink: Sink,
 ) -> Result<()> {
     let big = out.big;
     let first = std::mem::replace(out, Out::new(big));
+    let lanes = if planes.is_some() {
+        Vec::new()
+    } else {
+        std::iter::once(first)
+            .chain((1..OPEN).map(|_| Out::new(big)))
+            .map(Mutex::new)
+            .collect()
+    };
     let run = Cuts {
         cs,
         preps,
         odd,
         cuts,
         reduce,
-        lanes: std::iter::once(first)
-            .chain((1..OPEN).map(|_| Out::new(big)))
-            .map(Mutex::new)
-            .collect(),
+        planes,
+        lanes,
         done: cuts.iter().map(|_| AtomicBool::new(false)).collect(),
         hand: Mutex::new(Hand {
             next: 0,
@@ -195,10 +237,12 @@ fn overlapped(
         failed,
         ..
     } = run;
-    *out = lanes
-        .swap_remove(0)
-        .into_inner()
-        .unwrap_or_else(|e| e.into_inner());
+    if !lanes.is_empty() {
+        *out = lanes
+            .swap_remove(0)
+            .into_inner()
+            .unwrap_or_else(|e| e.into_inner());
+    }
     if let Some(e) = failed.into_inner().unwrap_or_else(|e| e.into_inner()) {
         return Err(e);
     }
@@ -331,6 +375,38 @@ pub(super) fn stream(
     big: Option<bool>,
     sink: Sink,
 ) -> Result<Vec<Error>> {
+    stream_with(cs, data, reduce, area, big, None, sink)
+}
+
+/// Decodes `area` at `reduce` straight into caller-owned `i32` `planes` matching [`output_specs`],
+/// skipping intermediate row buffers and copies.
+pub(super) fn stream_planes(
+    cs: &Codestream,
+    data: &[u8],
+    reduce: u32,
+    area: Rect,
+    specs: &[OutputSpec],
+    planes: &mut [&mut [i32]],
+) -> Result<Vec<Error>> {
+    let rows: Vec<Rows<i32>> = specs
+        .iter()
+        .zip(planes.iter_mut())
+        .map(|(s, p)| Rows::new(p, s.width as usize))
+        .collect();
+    let pl = Planes { specs, rows: &rows };
+    let mut noop = |_: &mut Out| Ok(());
+    stream_with(cs, data, reduce, area, None, Some(pl), &mut noop)
+}
+
+fn stream_with(
+    cs: &Codestream,
+    data: &[u8],
+    reduce: u32,
+    area: Rect,
+    big: Option<bool>,
+    planes: Option<Planes<'_>>,
+    sink: Sink,
+) -> Result<Vec<Error>> {
     let siz = &cs.siz;
     limit(&output_specs(cs, reduce, area))?;
     let across = siz.tiles_across();
@@ -352,6 +428,14 @@ pub(super) fn stream(
     let short = if many { SHORT } else { 0 };
     let mut rows: Vec<Vec<u32>> = Vec::new();
     for q in (0..siz.tiles_down()).filter(|&q| !bands[q as usize].is_empty()) {
+        if let Some(pl) = planes {
+            for t in q * across..(q + 1) * across {
+                let owned = geom::tile_owned(siz, t).intersect(&bands[q as usize]);
+                if !owned.is_empty() && cs.parts(t).next().is_none() {
+                    zero_rect(cs, reduce, pl, owned);
+                }
+            }
+        }
         match rows.last_mut() {
             Some(g) if bands[g[g.len() - 1] as usize].y1 - bands[g[0] as usize].y0 < short => {
                 g.push(q)
@@ -373,7 +457,11 @@ pub(super) fn stream(
     };
     let read = |(q, t): (u32, u32)| {
         let band = bands[q as usize];
-        t2::read_tile_lazy(cs, data, t, reduce, &|tile| wanted(cs, tile, reduce, band))
+        let owned = geom::tile_owned(siz, t).intersect(&band);
+        (
+            owned,
+            t2::read_tile_lazy(cs, data, t, reduce, &|tile| wanted(cs, tile, reduce, band)),
+        )
     };
     // A lone thread gains nothing from reading the next row of tiles while this one is
     // decoded, and would hold the tables and the bytes of both.
@@ -391,18 +479,22 @@ pub(super) fn stream(
         false => px <= ONE_TILE,
     };
     // A row of tiles is held until its last tile is decoded: rows of whole tiles as 4-byte
-    // samples and as handed on, others as handed on.
+    // samples and as handed on, others as handed on. Direct plane writes hold no row ring.
     let open = threads.div_ceil(across as usize) as u64 + 1;
     let deep = siz.components.iter().any(|c| c.precision > 8);
     // Planes of rows of tiles decoded stripe by stripe are held at the samples' own size.
-    let slim = big.is_none() && !whole && slim(cs, reduce, area);
+    let slim = planes.is_none() && big.is_none() && !whole && slim(cs, reduce, area);
     let held = match (whole, big) {
         (true, Some(_)) => 5 + deep as u64,
         (false, None) if slim => 1 + deep as u64,
         (_, None) => 4,
         (false, Some(_)) => 1 + deep as u64,
     };
-    let lanes = open * siz.tile_height as u64 * area.width() as u64 * comps * held;
+    let lanes = if planes.is_some() {
+        0
+    } else {
+        open * siz.tile_height as u64 * area.width() as u64 * comps * held
+    };
     // Tiles too small to share out are worth a thread each as soon as there are two of them;
     // larger ones only when there are enough to keep every thread in tiles.
     let enough = count >= 2 * threads || count >= 2 && px <= SMALL;
@@ -418,9 +510,9 @@ pub(super) fn stream(
                 left: AtomicUsize::new(0),
             })
             .collect();
-        return by_tiles(cs, data, reduce, big, sink, &rows, whole, slim);
+        return by_tiles(cs, data, reduce, big, planes, sink, &rows, whole, slim);
     }
-    let mut next: Vec<Result<Tile>> = Vec::new();
+    let mut next: Vec<(Rect, Result<Tile>)> = Vec::new();
     for (n, g) in rows.iter().enumerate() {
         if n == 0 || lone {
             next = tiles(g).into_par_iter().map(read).collect();
@@ -430,7 +522,7 @@ pub(super) fn stream(
             ..bands[g[0] as usize]
         };
         let mut kept = Vec::new();
-        for r in std::mem::take(&mut next) {
+        for (owned, r) in std::mem::take(&mut next) {
             match r {
                 Ok(mut t) => {
                     warnings.append(&mut t.warnings);
@@ -442,14 +534,20 @@ pub(super) fn stream(
                 {
                     return Err(e);
                 }
-                Err(e) => warnings.push(e),
+                Err(e) => {
+                    if let Some(pl) = planes {
+                        zero_rect(cs, reduce, pl, owned);
+                    }
+                    warnings.push(e);
+                }
             }
         }
         let ahead: Vec<(u32, u32)> = match rows.get(n + 1) {
             Some(g) if !lone => tiles(g),
             _ => Vec::new(),
         };
-        let slots: Vec<OnceLock<Result<Tile>>> = ahead.iter().map(|_| OnceLock::new()).collect();
+        let slots: Vec<OnceLock<(Rect, Result<Tile>)>> =
+            ahead.iter().map(|_| OnceLock::new()).collect();
         let reads: Vec<sched::Job> = ahead
             .iter()
             .zip(&slots)
@@ -472,7 +570,7 @@ pub(super) fn stream(
             .partition(|p| g.len() > 1 || p.layout(p.tile.rect.intersect(&band)).is_some());
         let streamed = match g.len() {
             1 if !overlap => stream_band(
-                cs, &preps, &odd, reduce, band, &mut out, sink, reads, threads, true,
+                cs, &preps, &odd, reduce, band, planes, &mut out, sink, reads, threads, true,
             )?,
             _ => {
                 drop(reads);
@@ -496,12 +594,23 @@ pub(super) fn stream(
                         _ => vec![band],
                     };
                     if cuts.len() > 1 && threads > 1 {
-                        return overlapped(cs, &preps, &odd, &cuts, reduce, &mut out, sink);
+                        return overlapped(cs, &preps, &odd, &cuts, reduce, planes, &mut out, sink);
                     }
                     // Tiles with a last level to undo pack 8-bit pixels as they undo it.
                     let mut codings = preps.iter().chain(&odd).flat_map(|p| &p.codings);
                     let levels = codings.all(|k| k.keep > 1);
                     for part in cuts {
+                        if let Some(pl) = planes {
+                            preps
+                                .par_iter()
+                                .chain(&odd)
+                                .map(|p| {
+                                    let own = part.intersect(&geom::tile_owned(siz, p.tile.index));
+                                    p.finish(cs, own, pl.specs, pl.rows)
+                                })
+                                .collect::<Result<Vec<()>>>()?;
+                            continue;
+                        }
                         let specs = output_specs(cs, reduce, part);
                         let shallow = specs.first().is_some_and(|s| s.precision <= 8);
                         if out.big.is_some() && shallow && levels {
@@ -553,9 +662,13 @@ pub(super) fn stream(
     }
     let sent = !rows.is_empty();
     if !sent {
-        reset(&mut out.image, &output_specs(cs, reduce, area), true)?;
-        out.pack();
-        sink(&mut out)?;
+        if let Some(pl) = planes {
+            zero_rect(cs, reduce, pl, area);
+        } else {
+            reset(&mut out.image, &output_specs(cs, reduce, area), true)?;
+            out.pack();
+            sink(&mut out)?;
+        }
     }
     Ok(warnings)
 }
@@ -629,6 +742,7 @@ fn by_tiles(
     data: &[u8],
     reduce: u32,
     big: Option<bool>,
+    planes: Option<Planes<'_>>,
     sink: Sink,
     rows: &[Row],
     whole: bool,
@@ -643,6 +757,7 @@ fn by_tiles(
         rows,
         whole,
         slim,
+        planes,
         lanes: (0..open)
             .map(|_| {
                 Mutex::new(Lane {
@@ -838,7 +953,9 @@ struct Tiles<'r, 's> {
     whole: bool,
     /// Whether the rows of tiles are held at the samples' own size.
     slim: bool,
-    /// The open rows, by row round a ring.
+    /// Caller-owned target planes, when decoding directly without intermediate row rings.
+    planes: Option<Planes<'r>>,
+    /// The open rows, by row round a ring (only slot bookkeeping when `planes` is set).
     lanes: Vec<Mutex<Lane>>,
     hand: Mutex<Hand<'s>>,
     /// Whether a thread is handing rows on, and the first row not yet handed.
@@ -859,24 +976,25 @@ impl<'r> Tiles<'r, '_> {
     /// Readies the rows of row `r` and queues its tiles.
     fn start<'x>(&'x self, s: &rayon::Scope<'x>, r: usize) {
         let row = &self.rows[r];
-        let mut lane = sched::lock(&self.lanes[r % self.lanes.len()]);
-        let specs = output_specs(self.cs, self.reduce, row.band);
-        let made = match (self.whole, self.slim) {
-            (true, _) => reset(&mut lane.out.image, &specs, true).map(|()| None),
-            (false, true) => lane.slim(&specs).map(Some),
-            (false, false) => lane.out.reset(&specs, true).map(|()| None),
-        };
-        let slim = match made {
-            Ok(slim) => slim,
-            Err(e) => return self.fail(e),
-        };
-        let dst = match (self.whole, slim) {
-            (true, _) => Dst::Planes(views(&mut lane.out.image)),
-            (false, Some(slim)) => slim,
-            (false, None) => lane.out.dst(),
-        };
-        lane.view = Arc::new((specs, dst));
-        drop(lane);
+        if self.planes.is_none() {
+            let mut lane = sched::lock(&self.lanes[r % self.lanes.len()]);
+            let specs = output_specs(self.cs, self.reduce, row.band);
+            let made = match (self.whole, self.slim) {
+                (true, _) => reset(&mut lane.out.image, &specs, true).map(|()| None),
+                (false, true) => lane.slim(&specs).map(Some),
+                (false, false) => lane.out.reset(&specs, true).map(|()| None),
+            };
+            let slim = match made {
+                Ok(slim) => slim,
+                Err(e) => return self.fail(e),
+            };
+            let dst = match (self.whole, slim) {
+                (true, _) => Dst::Planes(views(&mut lane.out.image)),
+                (false, Some(slim)) => slim,
+                (false, None) => lane.out.dst(),
+            };
+            lane.view = Arc::new((specs, dst));
+        }
         for &t in &row.tiles {
             s.spawn(move |s| {
                 if !self.stop.load(SeqCst) {
@@ -902,10 +1020,48 @@ impl<'r> Tiles<'r, '_> {
             {
                 return self.fail(e);
             }
-            Err(e) => return sched::lock(&self.warned).push((t, vec![e])),
+            Err(e) => {
+                if let Some(pl) = self.planes {
+                    let owned = geom::tile_owned(&cs.siz, t).intersect(&row.band);
+                    zero_rect(cs, self.reduce, pl, owned);
+                }
+                return sched::lock(&self.warned).push((t, vec![e]));
+            }
         };
         if !tile.warnings.is_empty() {
             sched::lock(&self.warned).push((t, std::mem::take(&mut tile.warnings)));
+        }
+        if let Some(pl) = self.planes {
+            let done = Prep::new(cs, self.data, &tile, self.reduce, pl.specs).and_then(|p| {
+                let area = tile.rect.intersect(&row.band);
+                if self.whole {
+                    return p.finish(cs, row.band, pl.specs, pl.rows);
+                }
+                let mut o = Out::new(None);
+                let mut noop = |_: &mut Out| Ok(());
+                let one = std::slice::from_ref(&p);
+                if stream_band(
+                    cs,
+                    one,
+                    &[],
+                    self.reduce,
+                    area,
+                    Some(pl),
+                    &mut o,
+                    &mut noop,
+                    Vec::new(),
+                    1,
+                    true,
+                )? {
+                    return Ok(());
+                }
+                p.finish(cs, row.band, pl.specs, pl.rows)
+            });
+            if let Err(e) = done {
+                self.fail(e);
+            }
+            drop(tile);
+            return;
         }
         let view = sched::lock(&self.lanes[r % self.lanes.len()]).view.clone();
         let (specs, out) = &*view;
@@ -942,6 +1098,7 @@ impl<'r> Tiles<'r, '_> {
                 &[],
                 self.reduce,
                 area,
+                None,
                 &mut o,
                 &mut put,
                 Vec::new(),
@@ -983,7 +1140,7 @@ impl<'r> Tiles<'r, '_> {
         let open = self.lanes.len();
         while h.next < self.rows.len() && self.rows[h.next].left.load(SeqCst) == 0 {
             let r = h.next;
-            {
+            if self.planes.is_none() {
                 let mut lane = sched::lock(&self.lanes[r % open]);
                 if h.sent.is_ok() && !self.stop.load(SeqCst) {
                     if self.whole {
@@ -1101,6 +1258,7 @@ fn stream_band<'a>(
     odd: &[Prep],
     reduce: u32,
     band: Rect,
+    planes: Option<Planes<'_>>,
     out: &mut Out,
     sink: Sink,
     reads: Vec<sched::Job<'a>>,
@@ -1168,20 +1326,27 @@ fn stream_band<'a>(
             return Ok(false);
         }
     }
-    let mut sides = Vec::with_capacity(odd.len());
-    for p in odd {
-        let a = p.tile.rect.intersect(&band);
-        let own = output_specs(cs, reduce, a);
-        let mut image = Image {
-            components: Vec::new(),
-        };
-        reset(&mut image, &own, true)?;
-        p.finish(cs, a, &own, &views(&mut image))?;
-        let xs = own.iter().zip(&specs).map(|(s, b)| (s.ox - b.ox) as usize);
-        sides.push(Side {
-            xs: xs.collect(),
-            image,
-        });
+    let mut sides = Vec::with_capacity(if planes.is_some() { 0 } else { odd.len() });
+    if let Some(pl) = planes {
+        for p in odd {
+            let a = p.tile.rect.intersect(&band);
+            p.finish(cs, a, pl.specs, pl.rows)?;
+        }
+    } else {
+        for p in odd {
+            let a = p.tile.rect.intersect(&band);
+            let own = output_specs(cs, reduce, a);
+            let mut image = Image {
+                components: Vec::new(),
+            };
+            reset(&mut image, &own, true)?;
+            p.finish(cs, a, &own, &views(&mut image))?;
+            let xs = own.iter().zip(&specs).map(|(s, b)| (s.ox - b.ox) as usize);
+            sides.push(Side {
+                xs: xs.collect(),
+                image,
+            });
+        }
     }
     let mut at = vec![0; specs.len()];
     let mut patched = |o: &mut Out| -> Result<()> {
@@ -1212,28 +1377,28 @@ fn stream_band<'a>(
             .all(|p| p.codings.iter().all(|k| super::image::fixed_53(cs, k)));
     let long = preps.iter().any(|p| p.codings.iter().any(|k| k.long));
     if reversible && long {
-        job.run::<i64>(&full, out, sink, reads, 0, false)?;
+        job.run::<i64>(&full, planes, out, sink, reads, 0, false)?;
     } else if reversible && (fits || shallow) {
-        if let Some(sent) = job.run::<i16>(&full, out, sink, reads, 0, false)? {
-            job.run::<i32>(&full, out, sink, Vec::new(), sent, false)?;
+        if let Some(sent) = job.run::<i16>(&full, planes, out, sink, reads, 0, false)? {
+            job.run::<i32>(&full, planes, out, sink, Vec::new(), sent, false)?;
         }
     } else if reversible {
-        job.run::<i32>(&full, out, sink, reads, 0, false)?;
+        job.run::<i32>(&full, planes, out, sink, reads, 0, false)?;
     } else if fixed {
-        job.run::<Fix>(&full, out, sink, reads, 0, true)?;
+        job.run::<Fix>(&full, planes, out, sink, reads, 0, true)?;
     } else if fixed53 {
-        job.run::<Fix53>(&full, out, sink, reads, 0, false)?;
+        job.run::<Fix53>(&full, planes, out, sink, reads, 0, false)?;
     } else if irr53 {
-        job.run::<dwt::Irr53s>(&full, out, sink, reads, 0, false)?;
+        job.run::<dwt::Irr53s>(&full, planes, out, sink, reads, 0, false)?;
     } else if first.codings[0].single {
         #[cfg(target_arch = "x86_64")]
         if dwt::soft() {
-            job.run::<dwt::Soft>(&full, out, sink, reads, 0, false)?;
+            job.run::<dwt::Soft>(&full, planes, out, sink, reads, 0, false)?;
             return Ok(true);
         }
-        job.run::<f32>(&full, out, sink, reads, 0, false)?;
+        job.run::<f32>(&full, planes, out, sink, reads, 0, false)?;
     } else {
-        job.run::<f64>(&full, out, sink, reads, 0, false)?;
+        job.run::<f64>(&full, planes, out, sink, reads, 0, false)?;
     }
     Ok(true)
 }
@@ -1488,9 +1653,11 @@ impl<'a> TileRow<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run<T: Coef>(
         &self,
         full: &[Vec<Window>],
+        planes: Option<Planes<'_>>,
         out: &mut Out,
         sink: Sink,
         later: Vec<sched::Job<'a>>,
@@ -1545,18 +1712,30 @@ impl<'a> TileRow<'a> {
         let slots = if threads > 1 { SLOTS.min(n) } else { 1 };
         let covered: u64 = self.areas.iter().map(|a| a.width() as u64).sum();
         let gap = covered < self.cuts[0].width() as u64;
-        let big = out.big;
-        let mut outs = vec![std::mem::replace(out, Out::new(big))];
-        outs.resize_with(slots, || Out::new(big));
-        let mut stages = Vec::with_capacity(slots);
-        for (s, o) in outs.iter_mut().enumerate() {
-            let specs = output_specs(self.cs, self.reduce, self.cuts[s]);
-            o.reset(&specs, gap)?;
-            stages.push(Mutex::new(Arc::new(Stage {
-                dst: o.dst(),
-                specs,
-            })));
-        }
+        let direct = planes.is_some();
+        let (outs, stages) = if let Some(pl) = planes {
+            // Direct plane writes go straight to the caller's slice without per-slot `Out` rings.
+            let stage = Arc::new(Stage {
+                dst: Dst::Planes(pl.rows.to_vec()),
+                specs: pl.specs.to_vec(),
+            });
+            let stages = (0..slots).map(|_| Mutex::new(stage.clone())).collect();
+            (Vec::new(), stages)
+        } else {
+            let big = out.big;
+            let mut outs = vec![std::mem::replace(out, Out::new(big))];
+            outs.resize_with(slots, || Out::new(big));
+            let mut stages = Vec::with_capacity(slots);
+            for (s, o) in outs.iter_mut().enumerate() {
+                let specs = output_specs(self.cs, self.reduce, self.cuts[s]);
+                o.reset(&specs, gap)?;
+                stages.push(Mutex::new(Arc::new(Stage {
+                    dst: o.dst(),
+                    specs,
+                })));
+            }
+            (outs, stages)
+        };
         let ring = slots + ahead + 1;
         let roll = Roll {
             row: self,
@@ -1570,6 +1749,7 @@ impl<'a> TileRow<'a> {
             threads,
             skip,
             gap,
+            direct,
             handed: AtomicUsize::new(0),
             planned: AtomicUsize::new(0),
             planning: AtomicBool::new(false),
@@ -1626,10 +1806,12 @@ impl<'a> TileRow<'a> {
             return Ok(Some(h.next.max(skip)));
         }
         let mut outs = outs;
-        *out = outs
-            .swap_remove(0)
-            .into_inner()
-            .unwrap_or_else(|e| e.into_inner());
+        if !outs.is_empty() {
+            *out = outs
+                .swap_remove(0)
+                .into_inner()
+                .unwrap_or_else(|e| e.into_inner());
+        }
         Ok(None)
     }
 
@@ -1733,6 +1915,7 @@ struct Roll<'r, 'a, T> {
     threads: usize,
     skip: usize,
     gap: bool,
+    direct: bool,
     /// Stripes the sink has had, or passed over.
     handed: AtomicUsize,
     planned: AtomicUsize,
@@ -1858,6 +2041,27 @@ impl<'r, 'a, T: Coef> Roll<'r, 'a, T> {
             let k = s % self.slots;
             if s >= self.n || self.left[k].load(SeqCst) != 0 {
                 break;
+            }
+            if self.direct {
+                let seen = sched::lock(&self.seen[s % self.seen.len()]).take();
+                if let Some(mut seen) = seen
+                    && let Some(held) = Arc::get_mut(&mut seen)
+                {
+                    held.iter_mut().flatten().for_each(Seen::clear);
+                    sched::lock(&self.spare).push(seen);
+                }
+                for (st, r) in self.strips.iter().zip(&self.reads[s]) {
+                    for (st, r) in st.iter().zip(r) {
+                        st.release(r);
+                    }
+                }
+                let then = s + self.slots;
+                if then < self.n {
+                    self.left[k].store(self.panels.len(), SeqCst);
+                }
+                h.next = s + 1;
+                self.handed.store(s + 1, SeqCst);
+                continue;
             }
             let mut o = sched::lock(&self.outs[k]);
             if s >= self.skip && h.sent.is_ok() {

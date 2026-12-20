@@ -42,6 +42,20 @@ pub(super) trait Coef: dwt::Fast {
     ) -> usize {
         0
     }
+    /// Writes up to `n` sample pairs from the low and high halves `lo` and `hi` into planar
+    /// `i32` rows `out` (with MCT across three components when `mct` is true), as [`Coef::out`]
+    /// and [`Coef::rct`] would; returns how many pairs it wrote.
+    #[inline(always)]
+    fn pairs32(
+        _out: &mut [&mut [i32]],
+        _lo: &[&[Self]],
+        _hi: &[&[Self]],
+        _f: &[Fuse],
+        _mct: bool,
+        _n: usize,
+    ) -> usize {
+        0
+    }
     /// Up to `n` sample pairs of one component as 16-bit words from the low and high halves
     /// of the last level, as [`Coef::out`] would give them one by one; returns the pairs done.
     #[inline(always)]
@@ -147,6 +161,25 @@ impl Coef for i32 {
         0
     }
     #[inline(always)]
+    fn pairs32(
+        out: &mut [&mut [i32]],
+        lo: &[&[i32]],
+        hi: &[&[i32]],
+        f: &[Fuse],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        if vectors()
+            && let Some(k) = early_bounds(f)
+        {
+            // SAFETY: `vectors` has seen to it that the unit `pack` is built for is there.
+            return unsafe { pack::pairs32_i32(out, lo, hi, k, mct, n) };
+        }
+        let _ = (out, lo, hi, f, mct, n);
+        0
+    }
+    #[inline(always)]
     fn pairs16(out: &mut [u16], lo: &[i32], hi: &[i32], f: &Fuse, n: usize) -> usize {
         #[cfg(any(
             target_arch = "x86_64",
@@ -244,6 +277,25 @@ impl Coef for i16 {
         0
     }
     #[inline(always)]
+    fn pairs32(
+        out: &mut [&mut [i32]],
+        lo: &[&[i16]],
+        hi: &[&[i16]],
+        f: &[Fuse],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        if vectors()
+            && let Some(k) = early_bounds(f)
+        {
+            // SAFETY: `vectors` has seen to it that the unit `pack` is built for is there.
+            return unsafe { pack::pairs32_i16(out, lo, hi, k, mct, n) };
+        }
+        let _ = (out, lo, hi, f, mct, n);
+        0
+    }
+    #[inline(always)]
     fn pairs16(out: &mut [u16], lo: &[i16], hi: &[i16], f: &Fuse, n: usize) -> usize {
         #[cfg(any(
             target_arch = "x86_64",
@@ -334,6 +386,25 @@ impl Coef for Fix {
                 // SAFETY: `vectors` has seen to it that the unit `pack` is built for is there.
                 return unsafe { pack::pairs_fix(out, lo, hi, k, mct, n) };
             }
+        }
+        let _ = (out, lo, hi, f, mct, n);
+        0
+    }
+    #[inline(always)]
+    fn pairs32(
+        out: &mut [&mut [i32]],
+        lo: &[&[Fix]],
+        hi: &[&[Fix]],
+        f: &[Fuse],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        if vectors()
+            && let Some(k) = fix_int_bounds(f)
+        {
+            // SAFETY: `vectors` has seen to it that the unit `pack` is built for is there.
+            return unsafe { pack::pairs32_fix(out, lo, hi, k, mct, n) };
         }
         let _ = (out, lo, hi, f, mct, n);
         0
@@ -471,6 +542,17 @@ impl Coef for Fix53 {
         Fix::pairs8(out, fixes(lo), fixes(hi), f, mct, n)
     }
     #[inline(always)]
+    fn pairs32(
+        out: &mut [&mut [i32]],
+        lo: &[&[Fix53]],
+        hi: &[&[Fix53]],
+        f: &[Fuse],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        Fix::pairs32(out, fixes(lo), fixes(hi), f, mct, n)
+    }
+    #[inline(always)]
     fn word(b: &BlockDecode) -> impl Fn(u32) -> Fix53 {
         let word = Fix::word(b);
         move |w| Fix53(word(w).0)
@@ -530,6 +612,19 @@ impl Coef for dwt::Irr53s {
         let l: [&[f32]; 3] = std::array::from_fn(|j| lo.get(j).map_or(&[][..], |v| floats(v)));
         let h: [&[f32]; 3] = std::array::from_fn(|j| hi.get(j).map_or(&[][..], |v| floats(v)));
         pairs_f32(out, &l[..lo.len()], &h[..hi.len()], f, mct, n)
+    }
+    #[inline(always)]
+    fn pairs32(
+        out: &mut [&mut [i32]],
+        lo: &[&[Self]],
+        hi: &[&[Self]],
+        f: &[Fuse],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        let l: [&[f32]; 3] = std::array::from_fn(|j| lo.get(j).map_or(&[][..], |v| floats(v)));
+        let h: [&[f32]; 3] = std::array::from_fn(|j| hi.get(j).map_or(&[][..], |v| floats(v)));
+        pairs32_f32(out, &l[..lo.len()], &h[..hi.len()], f, mct, n)
     }
     #[inline(always)]
     fn pairs16(out: &mut [u16], lo: &[Self], hi: &[Self], f: &Fuse, n: usize) -> usize {
@@ -597,6 +692,21 @@ impl Coef for dwt::Soft {
         pairs_f32(out, &l[..lo.len()], &h[..hi.len()], f, mct, n)
     }
     #[inline(always)]
+    fn pairs32(
+        out: &mut [&mut [i32]],
+        lo: &[&[Self]],
+        hi: &[&[Self]],
+        f: &[Fuse],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        let l: [&[f32]; 3] =
+            std::array::from_fn(|j| lo.get(j).map_or(&[][..], |v| dwt::Soft::floats(v)));
+        let h: [&[f32]; 3] =
+            std::array::from_fn(|j| hi.get(j).map_or(&[][..], |v| dwt::Soft::floats(v)));
+        pairs32_f32(out, &l[..lo.len()], &h[..hi.len()], f, mct, n)
+    }
+    #[inline(always)]
     fn pairs16(out: &mut [u16], lo: &[Self], hi: &[Self], f: &Fuse, n: usize) -> usize {
         pairs16_f32(out, dwt::Soft::floats(lo), dwt::Soft::floats(hi), f, n)
     }
@@ -622,7 +732,7 @@ fn floats(v: &[dwt::Irr53s]) -> &[f32] {
 }
 
 macro_rules! float {
-    ($($t:ty: $out:expr, $pairs:expr, $pairs16:expr, $pairs48:expr),*) => {$(
+    ($($t:ty: $out:expr, $pairs:expr, $pairs16:expr, $pairs32:expr, $pairs48:expr),*) => {$(
         impl Coef for $t {
             const PANELS: usize = 2;
             #[inline(always)]
@@ -684,6 +794,17 @@ macro_rules! float {
                 $pairs16(out, lo, hi, f, n)
             }
             #[inline(always)]
+            fn pairs32(
+                out: &mut [&mut [i32]],
+                lo: &[&[$t]],
+                hi: &[&[$t]],
+                f: &[Fuse],
+                mct: bool,
+                n: usize,
+            ) -> usize {
+                $pairs32(out, lo, hi, f, mct, n)
+            }
+            #[inline(always)]
             fn pairs48(
                 out: &mut [u8],
                 lo: [&[$t]; 3],
@@ -730,12 +851,37 @@ float!(
         // SAFETY: the value lies between `lo` and `hi`, limits of a sample that an `i32` holds;
         // `max` turns a NaN into `lo`.
         unsafe { round(v + shift).max(lo).min(hi).to_int_unchecked() }
-    }, pairs_f32, pairs16_f32, pairs48_f32,
+    }, pairs_f32, pairs16_f32, pairs32_f32, pairs48_f32,
     f64: |v: f64, f: &Fuse| ((v + f.shift).round() as i64).clamp(f.lo, f.hi) as i32,
     |_: &mut [u8], _: &[&[f64]], _: &[&[f64]], _: &[Fuse], _: bool, _: usize| 0,
     |_: &mut [u16], _: &[f64], _: &[f64], _: &Fuse, _: usize| 0,
+    |_: &mut [&mut [i32]], _: &[&[f64]], _: &[&[f64]], _: &[Fuse], _: bool, _: usize| 0,
     |_: &mut [u8], _: [&[f64]; 3], _: [&[f64]; 3], _: &[Fuse], _: bool, _: bool, _: usize| 0
 );
+
+#[inline(always)]
+fn pairs32_f32(
+    out: &mut [&mut [i32]],
+    lo: &[&[f32]],
+    hi: &[&[f32]],
+    f: &[Fuse],
+    mct: bool,
+    n: usize,
+) -> usize {
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    if vectors()
+        && f.len() >= out.len()
+        && f[..out.len()]
+            .iter()
+            .all(|f| f.single[1] >= 0.0 && f.single[2] <= 65535.0)
+    {
+        let k = std::array::from_fn(|j| f.get(j).map_or([0.0; 3], |f| f.single));
+        // SAFETY: `vectors` has seen to it that the unit `pack` is built for is there.
+        return unsafe { pack::pairs32_f32(out, lo, hi, k, mct, n) };
+    }
+    let _ = (out, lo, hi, f, mct, n);
+    0
+}
 
 #[inline(always)]
 fn pairs48_f32(
@@ -954,7 +1100,17 @@ pub(super) fn fuse_output(
             let (p, l) = ps[0].expect("checked");
             let s = [0, 1, 2].map(|j| sinks[j].as_ref().expect("checked"));
             let src = [0, 1, 2].map(|j| &lazy[j].as_ref().expect("checked").samples);
-            if let (Some(x), Some(y), Some(z)) =
+            if l.xs && ps.iter().all(|q| q == &Some((p, l))) {
+                let ran = pack32_three::<i16>(src, (p, l), s, out)
+                    || pack32_three::<Fix>(src, (p, l), s, out)
+                    || pack32_three::<i32>(src, (p, l), s, out)
+                    || pack32_three::<f32>(src, (p, l), s, out)
+                    || pack32_three::<i64>(src, (p, l), s, out)
+                    || pack32_three::<f64>(src, (p, l), s, out);
+                if ran {
+                    done[..3].fill(true);
+                }
+            } else if let (Some(x), Some(y), Some(z)) =
                 (i32::vec(src[0]), i32::vec(src[1]), i32::vec(src[2]))
             {
                 let v = [x, y, z];
@@ -998,7 +1154,20 @@ pub(super) fn fuse_output(
             continue;
         };
         let s = sinks[j].as_ref().expect("checked");
-        match &lazy[j].as_ref().expect("checked").samples {
+        let src = &lazy[j].as_ref().expect("checked").samples;
+        if l.xs {
+            let ran = pack32_one::<i16>(src, (p, l), s, &out[j])
+                || pack32_one::<Fix>(src, (p, l), s, &out[j])
+                || pack32_one::<i32>(src, (p, l), s, &out[j])
+                || pack32_one::<f32>(src, (p, l), s, &out[j])
+                || pack32_one::<i64>(src, (p, l), s, &out[j])
+                || pack32_one::<f64>(src, (p, l), s, &out[j]);
+            if ran {
+                done[j] = true;
+                continue;
+            }
+        }
+        match src {
             Samples::Int(v) => fused_one(|r, t| dwt::level_row(v, l, r, t), l.w, p, s, &out[j]),
             Samples::Long(v) => fused_one(|r, t| dwt::level_row(v, l, r, t), l.w, p, s, &out[j]),
             Samples::Short(v) => fused_one(|r, t| dwt::level_row(v, l, r, t), l.w, p, s, &out[j]),
@@ -1009,6 +1178,56 @@ pub(super) fn fuse_output(
         done[j] = true;
     }
     done
+}
+
+fn pack32_one<T: Whole>(
+    src: &Samples,
+    (p, l): (Place, dwt::Level),
+    f: &Fuse,
+    out: &Rows<i32>,
+) -> bool {
+    let Some(v) = T::vec(src) else {
+        return false;
+    };
+    let f = [*f];
+    (0..p.rows)
+        .into_par_iter()
+        .with_min_len(super::task(l.w))
+        .for_each(|y| {
+            let at = dwt::level_at(l, p.sy + y) * l.w;
+            let row = &v[at..at + l.w];
+            let o = p.row(out, y);
+            wide(
+                #[inline(always)]
+                || pack32(&mut [o], &[row], l, p.sx, &f, false),
+            );
+        });
+    true
+}
+
+fn pack32_three<T: Whole>(
+    src: [&Samples; 3],
+    (p, l): (Place, dwt::Level),
+    f: [&Fuse; 3],
+    out: &[Rows<i32>],
+) -> bool {
+    let Some(v) = src.into_iter().map(T::vec).collect::<Option<Vec<_>>>() else {
+        return false;
+    };
+    let f = [*f[0], *f[1], *f[2]];
+    (0..p.rows)
+        .into_par_iter()
+        .with_min_len(super::task(l.w))
+        .for_each(|y| {
+            let at = dwt::level_at(l, p.sy + y) * l.w;
+            let lines = [&v[0][at..at + l.w], &v[1][at..at + l.w], &v[2][at..at + l.w]];
+            let (o0, o1, o2) = (p.row(&out[0], y), p.row(&out[1], y), p.row(&out[2], y));
+            wide(
+                #[inline(always)]
+                || pack32(&mut [o0, o1, o2], &lines, l, p.sx, &f, true),
+            );
+        });
+    true
 }
 
 /// [`fuse_output`] of all the components at once into rows of interleaved 8-bit pixels, gray
@@ -1108,6 +1327,19 @@ impl TileRow<'_> {
                         || {
                             let src = [0, 1, 2].map(|j| chains[j].line(pl.sy + y));
                             let l = src[0].1;
+                            if src[1].1 == l && src[2].1 == l {
+                                let (o0, o1, o2) =
+                                    (pl.row(&dst[0], y), pl.row(&dst[1], y), pl.row(&dst[2], y));
+                                pack32(
+                                    &mut [o0, o1, o2],
+                                    &[src[0].0, src[1].0, src[2].0],
+                                    l,
+                                    pl.sx,
+                                    &f,
+                                    true,
+                                );
+                                return;
+                            }
                             tmp.clear();
                             src.iter().for_each(|s| tmp.extend_from_slice(s.0));
                             let (a, rest) = tmp.split_at_mut(l.w);
@@ -1137,8 +1369,8 @@ impl TileRow<'_> {
                 wide(
                     #[inline(always)]
                     || {
-                        let f = *f;
-                        put_row(pl.row(out, y), src, l, pl.sx, |v| T::out(v, &f))
+                        let f = [*f];
+                        pack32(&mut [pl.row(out, y)], &[src], l, pl.sx, &f, false)
                     },
                 );
             });
@@ -1480,6 +1712,77 @@ use super::simd::vectors;
 #[cfg(any(target_arch = "x86_64", target_feature = "simd128"))]
 use fixed::vectors;
 
+/// Writes one row of 1 or 3 planar `i32` components straight from the low and high halves of the
+/// last level of each line, as [`Coef::out`] would after the colour transform.
+#[inline(always)]
+fn pack32<T: Coef>(
+    out: &mut [&mut [i32]],
+    lines: &[&[T]],
+    l: dwt::Level,
+    sx: usize,
+    f: &[Fuse],
+    mct: bool,
+) {
+    let c = lines.len();
+    let pixel = |out: &mut [&mut [i32]], dst_x: usize, at: usize| {
+        let mut v = [T::default(); 3];
+        for (v, line) in v.iter_mut().zip(lines) {
+            *v = line[at];
+        }
+        if mct {
+            v = T::rct(v);
+        }
+        for j in 0..c {
+            out[j][dst_x] = T::out(v[j], &f[j]);
+        }
+    };
+    let len = out.iter().map(|r| r.len()).min().unwrap_or(0);
+    let mut off = 0;
+    let mut x = sx + l.px;
+    if x % 2 == 1 {
+        if len == 0 {
+            return;
+        }
+        pixel(out, 0, l.nl + x / 2);
+        off += 1;
+        x += 1;
+    }
+    let rem = len - off;
+    let (lo, hi) = ((x - 2 * l.px) / 2, l.nl + x / 2);
+    let n = rem / 2;
+    let fit = n.min(l.nl.saturating_sub(lo)).min(l.w.saturating_sub(hi));
+    let lo_slices: [&[T]; 3] = std::array::from_fn(|j| &lines[j.min(c - 1)][lo..]);
+    let hi_slices: [&[T]; 3] = std::array::from_fn(|j| &lines[j.min(c - 1)][hi..]);
+    let run_pairs = |out: &mut [&mut [i32]], offset: usize, at: usize, count: usize| {
+        let lo_at: [&[T]; 3] = std::array::from_fn(|j| &lo_slices[j][at..]);
+        let hi_at: [&[T]; 3] = std::array::from_fn(|j| &hi_slices[j][at..]);
+        if c == 1 {
+            let s = &mut out[0][offset..];
+            T::pairs32(&mut [s], &lo_at[..1], &hi_at[..1], f, false, count)
+        } else {
+            let [a, b, d] = out else {
+                return 0;
+            };
+            let mut dst = [&mut a[offset..], &mut b[offset..], &mut d[offset..]];
+            T::pairs32(&mut dst, &lo_at[..3], &hi_at[..3], f, mct, count)
+        }
+    };
+    let mut done = run_pairs(out, off, 0, fit);
+    if (1..fit).contains(&done) && fit >= WHOLE {
+        let at = fit - WHOLE;
+        if run_pairs(out, off + 2 * at, at, WHOLE) == WHOLE {
+            done = fit;
+        }
+    }
+    for k in done..fit {
+        pixel(out, off + 2 * k, lo + k);
+        pixel(out, off + 2 * k + 1, hi + k);
+    }
+    if rem % 2 == 1 {
+        pixel(out, off + 2 * n, lo + n);
+    }
+}
+
 /// Clamp bounds and level shift of each component when they keep every result a byte.
 #[cfg(any(
     target_arch = "x86_64",
@@ -1491,6 +1794,29 @@ fn byte_bounds(f: &[Fuse]) -> Option<[[i32; 3]; 3]> {
     for (k, f) in k.iter_mut().zip(f) {
         let [whole, lo, hi] = f.int?;
         (0 <= lo && hi <= 255 && lo <= hi).then_some(())?;
+        *k = [whole, lo, hi];
+    }
+    Some(k)
+}
+
+/// Level shift and pre-shift clamp bounds of each component where all fit in 32-bit integers.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+fn early_bounds(f: &[Fuse]) -> Option<[[i32; 3]; 3]> {
+    let mut k = [[0; 3]; 3];
+    for (k, f) in k.iter_mut().zip(f) {
+        *k = f.early?;
+    }
+    Some(k)
+}
+
+/// Level shift and output clamp bounds for fixed-point components where `mulhrs + whole`
+/// cannot overflow `i32`.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+fn fix_int_bounds(f: &[Fuse]) -> Option<[[i32; 3]; 3]> {
+    let mut k = [[0; 3]; 3];
+    for (k, f) in k.iter_mut().zip(f) {
+        let [whole, lo, hi] = f.int?;
+        (whole.unsigned_abs() <= (1 << 30) && lo <= hi).then_some(())?;
         *k = [whole, lo, hi];
     }
     Some(k)
@@ -1541,6 +1867,9 @@ mod pack {
         pairs_i16(out: &mut [u8], lo: &[&[i16]], hi: &[&[i16]], k: Three, mct: bool, n: usize) -> usize;
         pairs_fix(out: &mut [u8], lo: &[&[Fix]], hi: &[&[Fix]], k: Three, mct: bool, n: usize) -> usize;
         pairs_i32(out: &mut [u8], lo: &[&[i32]], hi: &[&[i32]], k: Three, mct: bool, n: usize) -> usize;
+        pairs32_i16(out: &mut [&mut [i32]], lo: &[&[i16]], hi: &[&[i16]], k: Three, mct: bool, n: usize) -> usize;
+        pairs32_fix(out: &mut [&mut [i32]], lo: &[&[Fix]], hi: &[&[Fix]], k: Three, mct: bool, n: usize) -> usize;
+        pairs32_i32(out: &mut [&mut [i32]], lo: &[&[i32]], hi: &[&[i32]], k: Three, mct: bool, n: usize) -> usize;
         scale_fix(src: &[i16], dst: &mut [i16], sh: u32, m: i16) -> (usize, i16);
         lower_fix(src: &[f32], dst: &mut [i16], gain: f32) -> (usize, i16);
         pairs16_i32(out: &mut [u16], lo: &[i32], hi: &[i32], k: [i32; 3], n: usize) -> usize;
@@ -1551,6 +1880,7 @@ mod pack {
         weave16(out: &mut [u8], rows: [&[u16]; 3], big: bool);
         pairs48_f32(out: &mut [u8], lo: [&[f32]; 3], hi: [&[f32]; 3], k: Floats, mct: bool, big: bool, n: usize);
         pairs16_f32(out: &mut [u16], lo: &[f32], hi: &[f32], k: [f32; 3], n: usize);
+        pairs32_f32(out: &mut [&mut [i32]], lo: &[&[f32]], hi: &[&[f32]], k: Floats, mct: bool, n: usize);
         pairs_f32(out: &mut [u8], lo: &[&[f32]], hi: &[&[f32]], k: Floats, mct: bool, n: usize);
     }
 }
@@ -1889,6 +2219,169 @@ mod pack128 {
                 _mm_storeu_si128(o.add(8).cast(), _mm_unpackhi_epi16(l, h));
             }
             i += 8;
+        }
+        i
+    }
+
+    #[inline]
+    #[target_feature(enable = "sse4.1,ssse3")]
+    unsafe fn put_planes<const C: usize>(
+        out: &mut [&mut [i32]],
+        i: usize,
+        l: [__m128i; C],
+        h: [__m128i; C],
+    ) {
+        for j in 0..C {
+            // SAFETY: callers assert each plane holds at least `2 * (i + 4)` samples.
+            unsafe {
+                let p = out[j].as_mut_ptr().add(2 * i).cast::<__m128i>();
+                _mm_storeu_si128(p, _mm_unpacklo_epi32(l[j], h[j]));
+                _mm_storeu_si128(p.add(1), _mm_unpackhi_epi32(l[j], h[j]));
+            }
+        }
+    }
+
+    #[target_feature(enable = "sse4.1,ssse3")]
+    fn pairs32_with<const C: usize>(
+        out: &mut [&mut [i32]],
+        lo: [&[i16]; C],
+        hi: [&[i16]; C],
+        n: usize,
+        mix: impl Fn([__m128i; C]) -> [__m128i; C],
+        fix: impl Fn(__m128i, usize) -> __m128i,
+    ) -> usize {
+        assert!(out.len() == C && out.iter().all(|o| o.len() >= 2 * n));
+        assert!(lo.iter().chain(&hi).all(|s| s.len() >= n));
+        let mut i = 0;
+        while i + 4 <= n {
+            let side = |s: &[&[i16]; C]| {
+                mix(std::array::from_fn(|j| {
+                    // SAFETY: `s[j]` holds at least 4 `i16` samples at `i..`.
+                    unsafe { _mm_loadl_epi64(s[j].as_ptr().add(i).cast()) }
+                }))
+            };
+            let (l, h) = (side(&lo), side(&hi));
+            let l: [__m128i; C] = std::array::from_fn(|j| fix(l[j], j));
+            let h: [__m128i; C] = std::array::from_fn(|j| fix(h[j], j));
+            // SAFETY: bounds checked above.
+            unsafe { put_planes(out, i, l, h) };
+            i += 4;
+        }
+        i
+    }
+
+    #[target_feature(enable = "sse4.1,ssse3")]
+    pub(super) fn pairs32_i16(
+        out: &mut [&mut [i32]],
+        lo: &[&[i16]],
+        hi: &[&[i16]],
+        k: [[i32; 3]; 3],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        let fix = |v: __m128i, j: usize| {
+            let [whole, min, max] = k[j].map(|x| _mm_set1_epi32(x));
+            let v = _mm_cvtepi16_epi32(v);
+            _mm_add_epi32(_mm_min_epi32(_mm_max_epi32(v, min), max), whole)
+        };
+        let rct = |[a, b, c]: [__m128i; 3]| {
+            let g = _mm_sub_epi16(a, _mm_srai_epi16::<2>(_mm_add_epi16(b, c)));
+            [_mm_add_epi16(c, g), g, _mm_add_epi16(b, g)]
+        };
+        match (out.len(), lo, hi, mct) {
+            (1, &[l], &[h], _) => pairs32_with(out, [l], [h], n, |v| v, fix),
+            (3, &[a, b, c], &[d, e, f], true) => {
+                pairs32_with(out, [a, b, c], [d, e, f], n, rct, fix)
+            }
+            (3, &[a, b, c], &[d, e, f], false) => {
+                pairs32_with(out, [a, b, c], [d, e, f], n, |v| v, fix)
+            }
+            _ => 0,
+        }
+    }
+
+    #[target_feature(enable = "sse4.1,ssse3")]
+    pub(super) fn pairs32_fix(
+        out: &mut [&mut [i32]],
+        lo: &[&[Fix]],
+        hi: &[&[Fix]],
+        k: [[i32; 3]; 3],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        let per = _mm_set1_epi16(super::PER);
+        let fix = |v: __m128i, j: usize| {
+            let [whole, min, max] = k[j].map(|x| _mm_set1_epi32(x));
+            let v = _mm_cvtepi16_epi32(_mm_mulhrs_epi16(v, per));
+            _mm_min_epi32(_mm_max_epi32(_mm_add_epi32(v, whole), min), max)
+        };
+        let [c402, c344, c714, c772] = super::ICT.map(|c| _mm_set1_epi16(c));
+        let ict = |[y, cb, cr]: [__m128i; 3]| {
+            let m = |v, c| _mm_mulhrs_epi16(v, c);
+            [
+                _mm_adds_epi16(_mm_adds_epi16(y, cr), m(cr, c402)),
+                _mm_subs_epi16(_mm_subs_epi16(y, m(cb, c344)), m(cr, c714)),
+                _mm_adds_epi16(_mm_adds_epi16(y, cb), m(cb, c772)),
+            ]
+        };
+        let raw = fixed::raw;
+        match (out.len(), lo, hi, mct) {
+            (1, &[l], &[h], _) => pairs32_with(out, [raw(l)], [raw(h)], n, |v| v, fix),
+            (3, &[a, b, c], &[d, e, f], true) => {
+                pairs32_with(out, [a, b, c].map(raw), [d, e, f].map(raw), n, ict, fix)
+            }
+            (3, &[a, b, c], &[d, e, f], false) => {
+                pairs32_with(out, [a, b, c].map(raw), [d, e, f].map(raw), n, |v| v, fix)
+            }
+            _ => 0,
+        }
+    }
+
+    #[target_feature(enable = "sse4.1,ssse3")]
+    pub(super) fn pairs32_i32(
+        out: &mut [&mut [i32]],
+        lo: &[&[i32]],
+        hi: &[&[i32]],
+        k: [[i32; 3]; 3],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        let c = out.len();
+        if (c != 1 && c != 3) || lo.len() != c || hi.len() != c {
+            return 0;
+        }
+        assert!(out.iter().all(|o| o.len() >= 2 * n));
+        assert!(lo.iter().chain(hi).all(|s| s.len() >= n));
+        let k = k.map(|k| k.map(|x| _mm_set1_epi32(x)));
+        let fix = |v: __m128i, j: usize| {
+            let [whole, min, max] = k[j];
+            _mm_add_epi32(_mm_min_epi32(_mm_max_epi32(v, min), max), whole)
+        };
+        let half = |src: &[&[i32]], i: usize| {
+            let v: [__m128i; 3] = std::array::from_fn(|j| {
+                // SAFETY: bounds checked above (`i + 4 <= n`).
+                unsafe { _mm_loadu_si128(src[j.min(c - 1)].as_ptr().add(i).cast()) }
+            });
+            if !mct {
+                return v;
+            }
+            let [a, b, cr] = v;
+            let g = _mm_sub_epi32(a, _mm_srai_epi32::<2>(_mm_add_epi32(b, cr)));
+            [_mm_add_epi32(cr, g), g, _mm_add_epi32(b, g)]
+        };
+        let mut i = 0;
+        while i + 4 <= n {
+            let (l, h) = (half(lo, i), half(hi, i));
+            let l: [__m128i; 3] = std::array::from_fn(|j| fix(l[j], j));
+            let h: [__m128i; 3] = std::array::from_fn(|j| fix(h[j], j));
+            // SAFETY: bounds checked above.
+            unsafe {
+                match c {
+                    1 => put_planes(out, i, [l[0]], [h[0]]),
+                    _ => put_planes(out, i, l, h),
+                }
+            }
+            i += 4;
         }
         i
     }
@@ -2511,6 +3004,228 @@ mod pack256 {
         }
         i
     }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    unsafe fn put_planes<const C: usize>(
+        out: &mut [&mut [i32]],
+        i: usize,
+        l: [__m256i; C],
+        h: [__m256i; C],
+    ) {
+        for j in 0..C {
+            let (a, b) = (
+                _mm256_unpacklo_epi32(l[j], h[j]),
+                _mm256_unpackhi_epi32(l[j], h[j]),
+            );
+            // SAFETY: callers assert each plane holds at least `2 * (i + 8)` samples.
+            unsafe {
+                let p = out[j].as_mut_ptr().add(2 * i).cast::<__m256i>();
+                _mm256_storeu_si256(p, _mm256_permute2x128_si256::<0x20>(a, b));
+                _mm256_storeu_si256(p.add(1), _mm256_permute2x128_si256::<0x31>(a, b));
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    fn pairs32_with<const C: usize>(
+        out: &mut [&mut [i32]],
+        lo: [&[i16]; C],
+        hi: [&[i16]; C],
+        n: usize,
+        mix: impl Fn([__m128i; C]) -> [__m128i; C],
+        fix: impl Fn(__m128i, usize) -> __m256i,
+    ) -> usize {
+        assert!(out.len() == C && out.iter().all(|o| o.len() >= 2 * n));
+        assert!(lo.iter().chain(&hi).all(|s| s.len() >= n));
+        let mut i = 0;
+        while i + 8 <= n {
+            let side = |s: &[&[i16]; C]| {
+                mix(std::array::from_fn(|j| {
+                    // SAFETY: `s[j]` holds at least 8 `i16` samples at `i..`.
+                    unsafe { _mm_loadu_si128(s[j].as_ptr().add(i).cast()) }
+                }))
+            };
+            let (l, h) = (side(&lo), side(&hi));
+            let l: [__m256i; C] = std::array::from_fn(|j| fix(l[j], j));
+            let h: [__m256i; C] = std::array::from_fn(|j| fix(h[j], j));
+            // SAFETY: bounds checked above.
+            unsafe { put_planes(out, i, l, h) };
+            i += 8;
+        }
+        i
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) fn pairs32_i16(
+        out: &mut [&mut [i32]],
+        lo: &[&[i16]],
+        hi: &[&[i16]],
+        k: [[i32; 3]; 3],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        let fix = |v: __m128i, j: usize| {
+            let [whole, min, max] = k[j].map(|x| _mm256_set1_epi32(x));
+            let v = _mm256_cvtepi16_epi32(v);
+            _mm256_add_epi32(_mm256_min_epi32(_mm256_max_epi32(v, min), max), whole)
+        };
+        let rct = |[a, b, c]: [__m128i; 3]| {
+            let g = _mm_sub_epi16(a, _mm_srai_epi16::<2>(_mm_add_epi16(b, c)));
+            [_mm_add_epi16(c, g), g, _mm_add_epi16(b, g)]
+        };
+        match (out.len(), lo, hi, mct) {
+            (1, &[l], &[h], _) => pairs32_with(out, [l], [h], n, |v| v, fix),
+            (3, &[a, b, c], &[d, e, f], true) => {
+                pairs32_with(out, [a, b, c], [d, e, f], n, rct, fix)
+            }
+            (3, &[a, b, c], &[d, e, f], false) => {
+                pairs32_with(out, [a, b, c], [d, e, f], n, |v| v, fix)
+            }
+            _ => 0,
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) fn pairs32_fix(
+        out: &mut [&mut [i32]],
+        lo: &[&[Fix]],
+        hi: &[&[Fix]],
+        k: [[i32; 3]; 3],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        let per = _mm_set1_epi16(super::PER);
+        let fix = |v: __m128i, j: usize| {
+            let [whole, min, max] = k[j].map(|x| _mm256_set1_epi32(x));
+            let v = _mm256_cvtepi16_epi32(_mm_mulhrs_epi16(v, per));
+            _mm256_min_epi32(_mm256_max_epi32(_mm256_add_epi32(v, whole), min), max)
+        };
+        let [c402, c344, c714, c772] = super::ICT.map(|c| _mm_set1_epi16(c));
+        let ict = |[y, cb, cr]: [__m128i; 3]| {
+            let m = |v, c| _mm_mulhrs_epi16(v, c);
+            [
+                _mm_adds_epi16(_mm_adds_epi16(y, cr), m(cr, c402)),
+                _mm_subs_epi16(_mm_subs_epi16(y, m(cb, c344)), m(cr, c714)),
+                _mm_adds_epi16(_mm_adds_epi16(y, cb), m(cb, c772)),
+            ]
+        };
+        let raw = fixed::raw;
+        match (out.len(), lo, hi, mct) {
+            (1, &[l], &[h], _) => pairs32_with(out, [raw(l)], [raw(h)], n, |v| v, fix),
+            (3, &[a, b, c], &[d, e, f], true) => {
+                pairs32_with(out, [a, b, c].map(raw), [d, e, f].map(raw), n, ict, fix)
+            }
+            (3, &[a, b, c], &[d, e, f], false) => {
+                pairs32_with(out, [a, b, c].map(raw), [d, e, f].map(raw), n, |v| v, fix)
+            }
+            _ => 0,
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) fn pairs32_i32(
+        out: &mut [&mut [i32]],
+        lo: &[&[i32]],
+        hi: &[&[i32]],
+        k: [[i32; 3]; 3],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        let c = out.len();
+        if (c != 1 && c != 3) || lo.len() != c || hi.len() != c {
+            return 0;
+        }
+        assert!(out.iter().all(|o| o.len() >= 2 * n));
+        assert!(lo.iter().chain(hi).all(|s| s.len() >= n));
+        let k = k.map(|k| k.map(|x| _mm256_set1_epi32(x)));
+        let fix = |v: __m256i, j: usize| {
+            let [whole, min, max] = k[j];
+            _mm256_add_epi32(_mm256_min_epi32(_mm256_max_epi32(v, min), max), whole)
+        };
+        let half = |src: &[&[i32]], i: usize| {
+            let v: [__m256i; 3] = std::array::from_fn(|j| {
+                // SAFETY: bounds checked above (`i + 8 <= n`).
+                unsafe { _mm256_loadu_si256(src[j.min(c - 1)].as_ptr().add(i).cast()) }
+            });
+            if !mct {
+                return v;
+            }
+            let [a, b, cr] = v;
+            let g = _mm256_sub_epi32(a, _mm256_srai_epi32::<2>(_mm256_add_epi32(b, cr)));
+            [_mm256_add_epi32(cr, g), g, _mm256_add_epi32(b, g)]
+        };
+        let mut i = 0;
+        while i + 8 <= n {
+            let (l, h) = (half(lo, i), half(hi, i));
+            let l: [__m256i; 3] = std::array::from_fn(|j| fix(l[j], j));
+            let h: [__m256i; 3] = std::array::from_fn(|j| fix(h[j], j));
+            // SAFETY: bounds checked above.
+            unsafe {
+                match c {
+                    1 => put_planes(out, i, [l[0]], [h[0]]),
+                    _ => put_planes(out, i, l, h),
+                }
+            }
+            i += 8;
+        }
+        i
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    pub(super) fn pairs32_f32(
+        out: &mut [&mut [i32]],
+        lo: &[&[f32]],
+        hi: &[&[f32]],
+        k: [[f32; 3]; 3],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        let c = out.len();
+        if (c != 1 && c != 3) || lo.len() != c || hi.len() != c {
+            return 0;
+        }
+        assert!(out.iter().all(|o| o.len() >= 2 * n));
+        assert!(lo.iter().chain(hi).all(|s| s.len() >= n));
+        let k = k.map(|k| k.map(|x| _mm256_set1_ps(256.0 * x)));
+        let fix = |v: __m256, j: usize| {
+            let [shift, min, max] = k[j];
+            let x = _mm256_fmadd_ps(v, _mm256_set1_ps(256.0), shift);
+            let x = _mm256_cvttps_epi32(_mm256_min_ps(_mm256_max_ps(x, min), max));
+            _mm256_srai_epi32::<8>(_mm256_add_epi32(x, _mm256_set1_epi32(128)))
+        };
+        let half = |src: &[&[f32]], i: usize| {
+            let v: [__m256; 3] = std::array::from_fn(|j| {
+                // SAFETY: bounds checked above (`i + 8 <= n`).
+                unsafe { _mm256_loadu_ps(src[j.min(c - 1)].as_ptr().add(i)) }
+            });
+            if !mct {
+                return v;
+            }
+            let [y, cb, cr] = v;
+            let m = |k: f32| _mm256_set1_ps(k);
+            [
+                _mm256_fmadd_ps(cr, m(1.402), y),
+                _mm256_fnmadd_ps(cr, m(0.71414), _mm256_fnmadd_ps(cb, m(0.34413), y)),
+                _mm256_fmadd_ps(cb, m(1.772), y),
+            ]
+        };
+        let mut i = 0;
+        while i + 8 <= n {
+            let (l, h) = (half(lo, i), half(hi, i));
+            let l: [__m256i; 3] = std::array::from_fn(|j| fix(l[j], j));
+            let h: [__m256i; 3] = std::array::from_fn(|j| fix(h[j], j));
+            // SAFETY: bounds checked above.
+            unsafe {
+                match c {
+                    1 => put_planes(out, i, [l[0]], [h[0]]),
+                    _ => put_planes(out, i, l, h),
+                }
+            }
+            i += 8;
+        }
+        i
+    }
 }
 
 /// The loops of the x86 `pack` for Arm's vector unit, half as many samples a step.
@@ -3022,6 +3737,231 @@ mod pack {
                 &mut out[2 * i * c..],
             );
             i += 8;
+        }
+        i
+    }
+
+    #[inline]
+    #[target_feature(enable = "neon")]
+    unsafe fn put_planes<const C: usize>(
+        out: &mut [&mut [i32]],
+        i: usize,
+        l: [int32x4_t; C],
+        h: [int32x4_t; C],
+    ) {
+        for j in 0..C {
+            // SAFETY: callers assert each plane holds at least `2 * (i + 4)` samples.
+            unsafe {
+                let p = out[j].as_mut_ptr().add(2 * i);
+                vst1q_s32(p, vzip1q_s32(l[j], h[j]));
+                vst1q_s32(p.add(4), vzip2q_s32(l[j], h[j]));
+            }
+        }
+    }
+
+    #[target_feature(enable = "neon")]
+    fn pairs32_with<const C: usize>(
+        out: &mut [&mut [i32]],
+        lo: [&[i16]; C],
+        hi: [&[i16]; C],
+        n: usize,
+        mix: impl Fn([int16x8_t; C]) -> [int16x8_t; C],
+        fix: impl Fn(int32x4_t, usize) -> int32x4_t,
+    ) -> usize {
+        assert!(out.len() == C && out.iter().all(|o| o.len() >= 2 * n));
+        assert!(lo.iter().chain(&hi).all(|s| s.len() >= n));
+        let mut i = 0;
+        while i + 8 <= n {
+            let side = |s: &[&[i16]; C]| {
+                mix(std::array::from_fn(|j| {
+                    // SAFETY: `s[j]` holds at least 8 `i16` samples at `i..`.
+                    unsafe { vld1q_s16(s[j].as_ptr().add(i)) }
+                }))
+            };
+            let (l, h) = (side(&lo), side(&hi));
+            let l0: [int32x4_t; C] =
+                std::array::from_fn(|j| fix(vmovl_s16(vget_low_s16(l[j])), j));
+            let h0: [int32x4_t; C] =
+                std::array::from_fn(|j| fix(vmovl_s16(vget_low_s16(h[j])), j));
+            let l1: [int32x4_t; C] = std::array::from_fn(|j| fix(vmovl_high_s16(l[j]), j));
+            let h1: [int32x4_t; C] = std::array::from_fn(|j| fix(vmovl_high_s16(h[j]), j));
+            // SAFETY: bounds checked above (`i + 8 <= n`).
+            unsafe {
+                put_planes(out, i, l0, h0);
+                put_planes(out, i + 4, l1, h1);
+            }
+            i += 8;
+        }
+        i
+    }
+
+    #[target_feature(enable = "neon")]
+    pub(super) fn pairs32_i16(
+        out: &mut [&mut [i32]],
+        lo: &[&[i16]],
+        hi: &[&[i16]],
+        k: [[i32; 3]; 3],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        let fix = |v: int32x4_t, j: usize| {
+            let [whole, min, max] = k[j].map(|x| vdupq_n_s32(x));
+            vaddq_s32(vminq_s32(vmaxq_s32(v, min), max), whole)
+        };
+        let rct = |[a, b, c]: [int16x8_t; 3]| {
+            let g = vsubq_s16(a, vshrq_n_s16::<2>(vaddq_s16(b, c)));
+            [vaddq_s16(c, g), g, vaddq_s16(b, g)]
+        };
+        match (out.len(), lo, hi, mct) {
+            (1, &[l], &[h], _) => pairs32_with(out, [l], [h], n, |v| v, fix),
+            (3, &[a, b, c], &[d, e, f], true) => {
+                pairs32_with(out, [a, b, c], [d, e, f], n, rct, fix)
+            }
+            (3, &[a, b, c], &[d, e, f], false) => {
+                pairs32_with(out, [a, b, c], [d, e, f], n, |v| v, fix)
+            }
+            _ => 0,
+        }
+    }
+
+    #[target_feature(enable = "neon")]
+    pub(super) fn pairs32_fix(
+        out: &mut [&mut [i32]],
+        lo: &[&[Fix]],
+        hi: &[&[Fix]],
+        k: [[i32; 3]; 3],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        let per = vdupq_n_s16(super::PER);
+        let scale = |mut v: [int16x8_t; 3]| {
+            for x in &mut v {
+                *x = vqrdmulhq_s16(*x, per);
+            }
+            v
+        };
+        let [c402, c344, c714, c772] = super::ICT.map(|c| vdupq_n_s16(c));
+        let ict = |[y, cb, cr]: [int16x8_t; 3]| {
+            let m = |v, c| vqrdmulhq_s16(v, c);
+            scale([
+                vqaddq_s16(vqaddq_s16(y, cr), m(cr, c402)),
+                vqsubq_s16(vqsubq_s16(y, m(cb, c344)), m(cr, c714)),
+                vqaddq_s16(vqaddq_s16(y, cb), m(cb, c772)),
+            ])
+        };
+        let fix = |v: int32x4_t, j: usize| {
+            let [whole, min, max] = k[j].map(|x| vdupq_n_s32(x));
+            vminq_s32(vmaxq_s32(vaddq_s32(v, whole), min), max)
+        };
+        let raw = fixed::raw;
+        match (out.len(), lo, hi, mct) {
+            (1, &[l], &[h], _) => {
+                pairs32_with(out, [raw(l)], [raw(h)], n, |[x]| [vqrdmulhq_s16(x, per)], fix)
+            }
+            (3, &[a, b, c], &[d, e, f], true) => {
+                pairs32_with(out, [a, b, c].map(raw), [d, e, f].map(raw), n, ict, fix)
+            }
+            (3, &[a, b, c], &[d, e, f], false) => {
+                pairs32_with(out, [a, b, c].map(raw), [d, e, f].map(raw), n, scale, fix)
+            }
+            _ => 0,
+        }
+    }
+
+    #[target_feature(enable = "neon")]
+    pub(super) fn pairs32_i32(
+        out: &mut [&mut [i32]],
+        lo: &[&[i32]],
+        hi: &[&[i32]],
+        k: [[i32; 3]; 3],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        let c = out.len();
+        if (c != 1 && c != 3) || lo.len() != c || hi.len() != c {
+            return 0;
+        }
+        assert!(out.iter().all(|o| o.len() >= 2 * n));
+        assert!(lo.iter().chain(hi).all(|s| s.len() >= n));
+        let k = k.map(|k| k.map(|x| vdupq_n_s32(x)));
+        let fix = |v: int32x4_t, j: usize| {
+            let [whole, min, max] = k[j];
+            vaddq_s32(vminq_s32(vmaxq_s32(v, min), max), whole)
+        };
+        let half = |src: &[&[i32]], i: usize| {
+            let v: [int32x4_t; 3] = std::array::from_fn(|j| {
+                // SAFETY: bounds checked above (`i + 4 <= n`).
+                unsafe { vld1q_s32(src[j.min(c - 1)].as_ptr().add(i)) }
+            });
+            if !mct {
+                return v;
+            }
+            let [a, b, cr] = v;
+            let g = vsubq_s32(a, vshrq_n_s32::<2>(vaddq_s32(b, cr)));
+            [vaddq_s32(cr, g), g, vaddq_s32(b, g)]
+        };
+        let mut i = 0;
+        while i + 4 <= n {
+            let (l, h) = (half(lo, i), half(hi, i));
+            let l: [int32x4_t; 3] = std::array::from_fn(|j| fix(l[j], j));
+            let h: [int32x4_t; 3] = std::array::from_fn(|j| fix(h[j], j));
+            // SAFETY: bounds checked above.
+            unsafe {
+                match c {
+                    1 => put_planes(out, i, [l[0]], [h[0]]),
+                    _ => put_planes(out, i, l, h),
+                }
+            }
+            i += 4;
+        }
+        i
+    }
+
+    #[target_feature(enable = "neon")]
+    pub(super) fn pairs32_f32(
+        out: &mut [&mut [i32]],
+        lo: &[&[f32]],
+        hi: &[&[f32]],
+        k: [[f32; 3]; 3],
+        mct: bool,
+        n: usize,
+    ) -> usize {
+        let c = out.len();
+        if (c != 1 && c != 3) || lo.len() != c || hi.len() != c {
+            return 0;
+        }
+        assert!(out.iter().all(|o| o.len() >= 2 * n));
+        assert!(lo.iter().chain(hi).all(|s| s.len() >= n));
+        let k = k.map(|k| k.map(|x| vdupq_n_f32(256.0 * x)));
+        let half = |src: &[&[f32]], i: usize| {
+            let v: [float32x4_t; 3] = std::array::from_fn(|j| {
+                // SAFETY: bounds checked above (`i + 4 <= n`).
+                unsafe { vld1q_f32(src[j.min(c - 1)].as_ptr().add(i)) }
+            });
+            if !mct {
+                return v;
+            }
+            let [y, cb, cr] = v;
+            let m = |k: f32| vdupq_n_f32(k);
+            [
+                vfmaq_f32(y, cr, m(1.402)),
+                vfmsq_f32(vfmsq_f32(y, cb, m(0.34413)), cr, m(0.71414)),
+                vfmaq_f32(y, cb, m(1.772)),
+            ]
+        };
+        let mut i = 0;
+        while i + 4 <= n {
+            let (l, h) = (half(lo, i), half(hi, i));
+            let l: [int32x4_t; 3] = std::array::from_fn(|j| placed(l[j], k[j]));
+            let h: [int32x4_t; 3] = std::array::from_fn(|j| placed(h[j], k[j]));
+            // SAFETY: bounds checked above.
+            unsafe {
+                match c {
+                    1 => put_planes(out, i, [l[0]], [h[0]]),
+                    _ => put_planes(out, i, l, h),
+                }
+            }
+            i += 4;
         }
         i
     }

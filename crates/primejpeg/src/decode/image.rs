@@ -4,7 +4,7 @@ use super::dwt::{self, Kernel, Lifting, Rows};
 use super::fixed::{self, Fix};
 use super::geom::{self, Band, Orientation, Rect, Resolution, Synth, ceil_shift};
 use super::out::{Coef, Fuse, Place, fuse_bytes, fuse_output};
-use super::stream::stream;
+use super::stream::{stream, stream_planes};
 use super::t2::{self, CodeBlock, Tile, TileComponent};
 use super::xfer::{Window, clip, emit, joined};
 use super::{ht, region, t1};
@@ -1541,6 +1541,7 @@ fn reconstruct<T: dwt::Fast>(
 }
 
 /// A component of the output: its size and corner in an area at a reduced size, its depth and sign.
+#[derive(Clone)]
 pub(super) struct OutputSpec {
     pub(super) width: u32,
     pub(super) height: u32,
@@ -2084,15 +2085,41 @@ pub fn decode(
             .map(|s| s.component(vec![0; s.width as usize * s.height as usize]))
             .collect(),
     };
-    let mut at = vec![0; specs.len()];
-    let warnings = decode_stripes(cs, data, reduce, area, &mut |s: &mut Image| {
-        for ((c, s), at) in image.components.iter_mut().zip(&s.components).zip(&mut at) {
-            c.data[*at..*at + s.data.len()].copy_from_slice(&s.data);
-            *at += s.data.len();
-        }
-        Ok(())
-    })?;
+    let mut planes: Vec<&mut [i32]> = image
+        .components
+        .iter_mut()
+        .map(|c| c.data.as_mut_slice())
+        .collect();
+    let warnings = crate::parallel(|| stream_planes(cs, data, reduce, area, &specs, &mut planes))?;
     Ok((image, warnings))
+}
+
+/// Decodes the reference-grid `area` at `reduce` straight into caller-owned component `planes`
+/// matching [`output_specs`], skipping intermediate row buffers and copies.
+pub fn decode_planes(
+    cs: &Codestream,
+    data: &[u8],
+    reduce: u32,
+    area: Rect,
+    planes: &mut [&mut [i32]],
+) -> Result<Vec<Error>> {
+    let specs = output_specs(cs, reduce, area);
+    if planes.len() != specs.len() {
+        return Err(Error::invalid(
+            "planes",
+            format!("expected {} planes, got {}", specs.len(), planes.len()),
+        ));
+    }
+    for (j, (s, p)) in specs.iter().zip(planes.iter()).enumerate() {
+        let want = s.width as usize * s.height as usize;
+        if p.len() != want {
+            return Err(Error::invalid(
+                "planes",
+                format!("component {j}: expected {want} samples, got {}", p.len()),
+            ));
+        }
+    }
+    crate::parallel(|| stream_planes(cs, data, reduce, area, &specs, planes))
 }
 
 /// Decodes like [`decode`], handing `sink` bands of whole rows from top to bottom; each band

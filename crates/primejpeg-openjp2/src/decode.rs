@@ -1,22 +1,35 @@
 //! Decoding through the OpenJPEG API: header, whole image, area, reduced size, chosen components
 //! and tile by tile, into images laid out as that API's.
 
+use std::collections::HashSet;
 use std::ffi::{c_int, c_void};
 use std::ptr;
+use std::sync::OnceLock;
 
 use primejpeg::api::{Region, View};
-use primejpeg::decode::Component;
 use primejpeg::io::Source;
 use primejpeg::jp2::{ChannelKind, Colour, Mapping};
 use primejpeg::{Document, Threads, with_threads};
 
-use crate::stream::stream;
+use crate::stream::{HeaderPrefix, TileSpan, stream};
 use crate::types::*;
-use crate::{Codec, alloc, c_bytes, codec, free_comps, guard};
+use crate::{alloc, alloc_uninit, c_bytes, codec, free_comps, guard, release};
+
+fn use_precise() -> bool {
+    static PRECISE: OnceLock<bool> = OnceLock::new();
+    *PRECISE.get_or_init(|| std::env::var_os("PRIMEJPEG_OPJ_PRECISE").is_some())
+}
+
+#[derive(Debug)]
+struct LazyHeader {
+    prefix: HeaderPrefix,
+    spans: Option<Vec<TileSpan>>,
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct Decoder {
     data: Option<Source>,
+    lazy: Option<LazyHeader>,
     pub(crate) threads: Option<usize>,
     pub(crate) doc: Option<Document>,
     reduce: u32,
@@ -24,7 +37,6 @@ pub(crate) struct Decoder {
     flags: u32,
     lenient: bool,
     checked: bool,
-    clean: std::collections::HashSet<u32>,
     area: Option<[u32; 4]>,
     picked: Option<Vec<usize>>,
     next_tile: u32,
@@ -34,12 +46,14 @@ pub(crate) struct Decoder {
     pub(crate) unknown_order: Option<bool>,
 }
 
-#[derive(Clone)]
-struct Out {
-    comp: Component,
+#[derive(Clone, Copy)]
+struct CompSpec {
     dx: u32,
     dy: u32,
-    alpha: u16,
+    w: u32,
+    h: u32,
+    prec: u8,
+    signed: bool,
     levels: u32,
 }
 
@@ -70,7 +84,14 @@ fn bytes_per(prec: u32) -> usize {
 }
 
 impl Decoder {
-    fn check_damage(&mut self, area: [u32; 4]) -> Result<(), String> {
+    fn threads_mode(&self) -> Threads<'_> {
+        match self.threads {
+            Some(n) if n > 1 => Threads::Count(n),
+            _ => Threads::Serial,
+        }
+    }
+
+    fn check_damage(&mut self) -> Result<(), String> {
         if self.lenient {
             return Ok(());
         }
@@ -78,32 +99,6 @@ impl Decoder {
             self.check_stream()?;
             self.checked = true;
         }
-        let doc = self.doc()?;
-        let cs = &doc.codestream;
-        let s = &cs.siz;
-        let (tw, th) = (s.tile_width.max(1), s.tile_height.max(1));
-        let (i0, j0) = ((area[0] - s.tile_x0) / tw, (area[1] - s.tile_y0) / th);
-        let (i1, j1) = (
-            (area[2] - 1 - s.tile_x0) / tw,
-            (area[3] - 1 - s.tile_y0) / th,
-        );
-        let data = doc.codestream_bytes(self.bytes());
-        let mut fresh = Vec::new();
-        for j in j0..=j1 {
-            for i in i0..=i1 {
-                let t = j * s.tiles_across() + i;
-                if self.clean.contains(&t) || !cs.tile_parts.iter().any(|p| p.tile as u32 == t) {
-                    continue;
-                }
-                let tile =
-                    primejpeg::decode::t2::read_tile(cs, data, t).map_err(|e| e.to_string())?;
-                if let Some(e) = tile.warnings.first() {
-                    return Err(e.to_string());
-                }
-                fresh.push(t);
-            }
-        }
-        self.clean.extend(fresh);
         Ok(())
     }
 
@@ -117,25 +112,10 @@ impl Decoder {
         if mct && z.len() >= 3 && z[..3].iter().any(|c| (c.dx, c.dy) != (z[0].dx, z[0].dy)) {
             return Err("Tiles don't all have the same dimension. Skip the MCT step.".into());
         }
-        let mut next: Vec<(u16, u8)> = Vec::new();
-        for p in &doc.codestream.tile_parts {
-            let at = match next.iter().position(|(t, _)| *t == p.tile) {
-                Some(i) => i,
-                None => {
-                    next.push((p.tile, 0));
-                    next.len() - 1
-                }
-            };
-            let want = next[at].1;
-            if p.part != want {
-                return Err(format!(
-                    "Invalid tile part index for tile number {}. Got {}, expected {want}",
-                    p.tile, p.part
-                ));
-            }
-            next[at].1 = want.wrapping_add(1);
+        if let Some(spans) = self.lazy.as_ref().and_then(|l| l.spans.as_ref()) {
+            return check_tp_order(spans.iter().map(|p| (p.tile, p.part)));
         }
-        Ok(())
+        check_tp_order(doc.codestream.tile_parts.iter().map(|p| (p.tile, p.part)))
     }
 
     pub(crate) fn bytes(&self) -> &[u8] {
@@ -166,143 +146,66 @@ impl Decoder {
             }),
         })
     }
-
-    fn components(&self, area: [u32; 4], colour: bool) -> Result<Vec<Out>, String> {
-        let doc = self.doc()?;
-        let view = self.view(area)?;
-        let data = self.bytes();
-        let threads = match self.threads {
-            Some(n) if n > 1 => Threads::Count(n),
-            _ => Threads::Serial,
-        };
-        // OpenJPEG leaves the colour transform undone when only some components are asked for.
-        let picked = self.picked.as_ref();
-        let coded = picked.map(|_| untransformed(doc.codestream_bytes(data), doc));
-        let image = with_threads(threads, || match &coded {
-            Some(cs) => {
-                let mut coded = Document::parse(cs)?;
-                coded.codestream.precise = true;
-                coded.decode_view(cs, &view)
-            }
-            None => doc.decode_view(data, &view),
-        })
-        .map_err(|e| e.to_string())?;
-        let siz = &doc.codestream.siz.components;
-        let mut outs: Vec<Out> = image
-            .components
-            .into_iter()
-            .zip(siz)
-            .enumerate()
-            .map(|(i, (comp, s))| Out {
-                comp,
-                dx: s.dx as u32,
-                dy: s.dy as u32,
-                alpha: 0,
-                levels: doc.codestream.coding_for(None, i as u16).levels as u32,
-            })
-            .collect();
-        if let Some(picked) = &self.picked {
-            let mut slots: Vec<Option<Out>> = outs.into_iter().map(Some).collect();
-            return picked
-                .iter()
-                .map(|&i| {
-                    slots
-                        .get_mut(i)
-                        .and_then(Option::take)
-                        .ok_or("bad component".into())
-                })
-                .collect();
-        }
-        if colour && self.flags & IGNORE_PCLR_CMAP_CDEF == 0 {
-            check_channels(doc)?;
-            if let Some(jp2) = &doc.jp2 {
-                let index = jp2.layers[0].codestreams(0)[0] as usize;
-                if let Some(h) = jp2.codestream_headers.get(index) {
-                    outs = palette(outs, h)?;
-                }
-                if let Some(defs) = &jp2.layers[0].channels {
-                    channels(&mut outs, defs);
-                }
-            }
-        }
-        Ok(outs)
-    }
 }
 
-/// Codestream `cs` of `doc` with the component transform of every COD segment switched off, so
-/// that its components decode as they are coded.
-fn untransformed(cs: &[u8], doc: &Document) -> Vec<u8> {
-    const COD: [u8; 2] = [0xFF, 0x52];
-    let parts = &doc.codestream.tile_parts;
-    let main = 2..parts.first().map_or(cs.len(), |p| p.offset);
-    // A tile-part header runs from after its SOT segment to its SOD marker.
-    let headers = parts
-        .iter()
-        .map(|p| p.offset + 12..p.data.start.saturating_sub(2));
-    let mut out = cs.to_vec();
-    for h in std::iter::once(main).chain(headers) {
-        let mut at = h.start;
-        while let Some(seg) = cs.get(at..at + 4).filter(|_| at + 4 <= h.end) {
-            // Marker, length, Scod, progression order, layers (two bytes), then the transform.
-            if seg[..2] == COD && at + 8 < h.end {
-                out[at + 8] = 0;
-            }
-            at += 2 + usize::from(u16::from_be_bytes([seg[2], seg[3]])).max(2);
+fn check_tp_order(parts: impl Iterator<Item = (u16, u8)>) -> Result<(), String> {
+    let mut next: std::collections::HashMap<u16, u8> = std::collections::HashMap::new();
+    for (tile, part) in parts {
+        let entry = next.entry(tile).or_insert(0);
+        if part != *entry {
+            return Err(format!(
+                "Invalid tile part index for tile number {tile}. Got {part}, expected {entry}"
+            ));
+        }
+        *entry = entry.wrapping_add(1);
+    }
+    Ok(())
+}
+
+/// Clears `cod.mct` on a cloned header when any COD marker enables MCT, avoiding copying the
+/// entire codestream bytes or re-parsing.
+fn untransformed_doc(doc: &Document, strict: bool) -> Option<Document> {
+    let has_mct = doc.codestream.main.cod.as_ref().is_some_and(|c| c.mct != 0)
+        || doc
+            .codestream
+            .tile_parts
+            .iter()
+            .any(|p| p.header.cod.as_ref().is_some_and(|c| c.mct != 0));
+    if !has_mct {
+        return None;
+    }
+    let mut cloned = doc.clone();
+    cloned.codestream.strict = strict;
+    if let Some(c) = &mut cloned.codestream.main.cod {
+        c.mct = 0;
+    }
+    for tp in &mut cloned.codestream.tile_parts {
+        if let Some(c) = &mut tp.header.cod {
+            c.mct = 0;
         }
     }
-    out
+    Some(cloned)
 }
 
-fn palette(outs: Vec<Out>, h: &primejpeg::jp2::CodestreamHeader) -> Result<Vec<Out>, String> {
-    let Some(p) = &h.palette else {
-        return Ok(outs);
-    };
-    let default: Vec<Mapping> = (0..p.columns.len())
-        .map(|i| Mapping {
-            component: 0,
-            palette_column: Some(i as u8),
-        })
-        .collect();
-    h.mapping
-        .as_ref()
-        .unwrap_or(&default)
-        .iter()
-        .map(|m| {
-            let src = outs
-                .get(m.component as usize)
-                .ok_or_else(|| format!("cmap names missing component {}", m.component))?;
-            let Some(col) = m.palette_column else {
-                return Ok(src.clone());
-            };
-            let values = p
-                .values
-                .get(col as usize)
-                .ok_or_else(|| format!("no palette column {col}"))?;
-            let depth = p.columns[col as usize];
-            let last = values.len() as i64 - 1;
-            Ok(Out {
-                comp: Component {
-                    width: src.comp.width,
-                    height: src.comp.height,
-                    precision: depth.bits,
-                    signed: depth.signed,
-                    data: src
-                        .comp
-                        .data
-                        .iter()
-                        .map(|&v| values[(v as i64).clamp(0, last.max(0)) as usize])
-                        .collect(),
-                },
-                dx: src.dx,
-                dy: src.dy,
-                alpha: src.alpha,
-                levels: src.levels,
-            })
-        })
-        .collect()
+fn palette_header(doc: &Document, flags: u32) -> Option<&primejpeg::jp2::CodestreamHeader> {
+    if flags & IGNORE_PCLR_CMAP_CDEF != 0 {
+        return None;
+    }
+    let jp2 = doc.jp2.as_ref()?;
+    let index = jp2.layers[0].codestreams(0)[0] as usize;
+    let h = jp2.codestream_headers.get(index)?;
+    h.palette.as_ref()?;
+    Some(h)
 }
 
-fn channels(outs: &mut [Out], defs: &[primejpeg::jp2::ChannelDef]) {
+fn channel_defs(doc: &Document, flags: u32) -> Option<&[primejpeg::jp2::ChannelDef]> {
+    if flags & IGNORE_PCLR_CMAP_CDEF != 0 {
+        return None;
+    }
+    doc.jp2.as_ref()?.layers[0].channels.as_deref()
+}
+
+fn channels_image(comps: &mut [ImageComp], defs: &[primejpeg::jp2::ChannelDef]) {
     let mut table: Vec<(usize, u16, usize)> = defs
         .iter()
         .map(|d| {
@@ -317,21 +220,21 @@ fn channels(outs: &mut [Out], defs: &[primejpeg::jp2::ChannelDef]) {
         .collect();
     for i in 0..table.len() {
         let (cn, typ, asoc) = table[i];
-        if cn >= outs.len() {
+        if cn >= comps.len() {
             continue;
         }
         if asoc == 0 || asoc == 65535 {
-            outs[cn].alpha = typ;
+            comps[cn].alpha = typ;
             continue;
         }
         let acn = asoc - 1;
-        if acn >= outs.len() {
+        if acn >= comps.len() {
             continue;
         }
         // Only a colour channel moves to the place of its colour; the definitions after it
         // follow the two components that changed places.
         if cn != acn && typ == 0 {
-            outs.swap(cn, acn);
+            comps.swap(cn, acn);
             for e in table.iter_mut().skip(i + 1) {
                 if e.0 == cn {
                     e.0 = acn;
@@ -340,7 +243,7 @@ fn channels(outs: &mut [Out], defs: &[primejpeg::jp2::ChannelDef]) {
                 }
             }
         }
-        outs[cn].alpha = typ;
+        comps[cn].alpha = typ;
     }
 }
 
@@ -630,56 +533,81 @@ fn update_dims(image: &mut Image) {
     }
 }
 
-fn fill(c: &mut Codec, image: &mut Image, area: [u32; 4], outs: Vec<Out>) -> Result<(), String> {
-    let s = &c.dec;
-    let doc = s.doc()?;
-    if image.numcomps as usize != outs.len() || image.comps.is_null() {
+enum DecodeSource {
+    Full,
+    Subset { doc: Box<Document>, bytes: Vec<u8> },
+}
+
+fn alloc_image_comps(
+    image: &mut Image,
+    specs: &[CompSpec],
+    area: [u32; 4],
+    reduce: u32,
+) -> Result<Vec<(*mut i32, usize)>, String> {
+    if image.numcomps as usize != specs.len() || image.comps.is_null() {
         // SAFETY: the components are the image's own, from this library's allocator.
         unsafe { free_comps(image) };
-        image.comps = alloc(outs.len());
+        image.comps = alloc(specs.len());
         if image.comps.is_null() {
             return Err("out of memory".into());
         }
     } else {
-        for i in 0..outs.len() {
+        for i in 0..specs.len() {
             // SAFETY: an image's `comps` holds `numcomps` entries, whether this library or
             // `opj_image_create` made it.
             let k = unsafe { &mut *image.comps.add(i) };
             // SAFETY: the samples are null or from this library's allocator, and are not used
             // again.
-            unsafe { crate::release(k.data) };
+            unsafe { release(k.data) };
             k.data = ptr::null_mut();
         }
     }
-    image.numcomps = outs.len() as u32;
+    image.numcomps = specs.len() as u32;
     [image.x0, image.y0, image.x1, image.y1] = area;
-    for (i, o) in outs.into_iter().enumerate() {
-        let data: *mut i32 = alloc(o.comp.data.len());
+    let mut ptrs = Vec::with_capacity(specs.len());
+    for (i, s) in specs.iter().enumerate() {
+        let count = (s.w as usize)
+            .checked_mul(s.h as usize)
+            .ok_or("image dimensions overflow")?;
+        let data: *mut i32 = alloc_uninit(count);
         if data.is_null() {
+            // SAFETY: frees only the buffers allocated so far cleanly without leaking.
+            unsafe { free_comps(image) };
             return Err("out of memory".into());
         }
-        // SAFETY: `data` was just allocated for as many samples as are copied.
-        unsafe { ptr::copy_nonoverlapping(o.comp.data.as_ptr(), data, o.comp.data.len()) };
         // SAFETY: `i` is below the count `comps` was allocated for above.
         let k = unsafe { &mut *image.comps.add(i) };
         *k = ImageComp {
-            dx: o.dx,
-            dy: o.dy,
-            w: o.comp.width,
-            h: o.comp.height,
-            x0: ceil_div(area[0], o.dx),
-            y0: ceil_div(area[1], o.dy),
-            prec: o.comp.precision as u32,
-            bpp: o.comp.precision as u32,
-            sgnd: o.comp.signed as u32,
-            resno_decoded: o.levels.saturating_sub(s.reduce),
-            factor: s.reduce,
+            dx: s.dx,
+            dy: s.dy,
+            w: s.w,
+            h: s.h,
+            x0: ceil_div(area[0], s.dx),
+            y0: ceil_div(area[1], s.dy),
+            prec: s.prec as u32,
+            bpp: s.prec as u32,
+            sgnd: s.signed as u32,
+            resno_decoded: s.levels.saturating_sub(reduce),
+            factor: reduce,
             data,
-            alpha: o.alpha,
+            alpha: 0,
         };
+        ptrs.push((data, count));
     }
-    colour(doc, s.bytes(), image);
-    Ok(())
+    Ok(ptrs)
+}
+
+fn free_image_data(image: &mut Image) {
+    if image.comps.is_null() {
+        return;
+    }
+    for i in 0..image.numcomps as usize {
+        // SAFETY: `image.comps` holds `numcomps` initialized entries.
+        let k = unsafe { &mut *image.comps.add(i) };
+        // SAFETY: `k.data` is null or allocated by this library.
+        unsafe { release(k.data) };
+        k.data = ptr::null_mut();
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -742,38 +670,79 @@ pub unsafe extern "C" fn opj_read_header(
         if c.format == CODEC_JPT {
             return Err("JPT streams are not supported".into());
         }
-        // SAFETY: the stream's callbacks are the caller's, used as the stream was set up.
-        let mut data = unsafe { s.read_all() }?;
-        check_boxes(&data)?;
-        let mut unknown_order = None;
-        let doc = match Document::parse(&data) {
-            Ok(doc) => doc,
-            Err(e) if known_orders(&data).is_some() => {
-                let (fixed, main) = known_orders(&data).ok_or_else(|| e.to_string())?;
-                let doc = Document::parse(&fixed).map_err(|_| e.to_string())?;
-                if main {
-                    c.say(2, "Unknown progression order in COD marker");
+        let (mut data, mut doc, mut lazy, mut unknown_order) = (None, None, None, None);
+        // SAFETY: the stream callbacks are the caller's, used as the stream was set up.
+        if let Some(hp) = unsafe { s.read_header_prefix() }? {
+            check_boxes(&hp.bytes)?;
+            let mut parse_buf = hp.bytes.clone();
+            if let Some((box_off, ext)) = hp.jp2c_box {
+                if ext {
+                    let len = (parse_buf.len() - box_off) as u64;
+                    parse_buf[box_off + 8..box_off + 16].copy_from_slice(&len.to_be_bytes());
+                } else {
+                    parse_buf[box_off..box_off + 4].copy_from_slice(&[0; 4]);
                 }
-                unknown_order = Some(main);
-                data = Source::from(fixed);
-                doc
             }
-            Err(e) => {
-                let fixed = open_ended(&data).ok_or_else(|| e.to_string())?;
-                let doc = Document::parse(&fixed).map_err(|_| e.to_string())?;
-                c.say(
-                    1,
-                    &format!("{e}; reading the codestream box to the end of the stream"),
-                );
-                data = Source::from(fixed);
-                doc
+            if known_orders(&parse_buf).is_none()
+                && let Ok(mut parsed) = Document::parse(&parse_buf)
+                && parsed.codestream.ppm.is_empty()
+                && check_header(&parsed, c.dec.flags).is_ok()
+            {
+                if hp.first_sot.is_some() {
+                    parsed.codestream.warnings.retain(|w| {
+                        !matches!(
+                            w,
+                            primejpeg::Error::Invalid {
+                                what: "codestream",
+                                detail,
+                            } if detail == "no tile-parts"
+                        )
+                    });
+                }
+                let src = Source::from(hp.bytes.clone());
+                data = Some(src);
+                doc = Some(parsed);
+                lazy = Some(LazyHeader {
+                    prefix: hp,
+                    spans: None,
+                });
             }
-        };
-        // Lossy data is decoded in floating point throughout, as OpenJPEG does, so that its
-        // pixels round the same way.
-        let mut doc = doc;
-        doc.codestream.precise = true;
-        check_header(&doc, c.dec.flags)?;
+        }
+        if doc.is_none() {
+            // SAFETY: the stream's callbacks are the caller's, used as the stream was set up.
+            let mut full = unsafe { s.read_all() }?;
+            check_boxes(&full)?;
+            let parsed = match Document::parse(&full) {
+                Ok(doc) => doc,
+                Err(e) if known_orders(&full).is_some() => {
+                    let (fixed, main) = known_orders(&full).ok_or_else(|| e.to_string())?;
+                    let doc = Document::parse(&fixed).map_err(|_| e.to_string())?;
+                    if main {
+                        c.say(2, "Unknown progression order in COD marker");
+                    }
+                    unknown_order = Some(main);
+                    full = Source::from(fixed);
+                    doc
+                }
+                Err(e) => {
+                    let fixed = open_ended(&full).ok_or_else(|| e.to_string())?;
+                    let doc = Document::parse(&fixed).map_err(|_| e.to_string())?;
+                    c.say(
+                        1,
+                        &format!("{e}; reading the codestream box to the end of the stream"),
+                    );
+                    full = Source::from(fixed);
+                    doc
+                }
+            };
+            check_header(&parsed, c.dec.flags)?;
+            data = Some(full);
+            doc = Some(parsed);
+        }
+        let mut doc = doc.expect("header parsed above");
+        let data = data.expect("stream read above");
+        // Use fast 16-bit fixed-point synthesis by default unless `PRIMEJPEG_OPJ_PRECISE` forces f64.
+        doc.codestream.precise = use_precise();
         let siz = &doc.codestream.siz;
         let n = siz.components.len();
         let image: *mut Image = alloc(1);
@@ -814,6 +783,7 @@ pub unsafe extern "C" fn opj_read_header(
             k.factor = c.dec.reduce;
         }
         c.dec.data = Some(data);
+        c.dec.lazy = lazy;
         c.dec.threads = c.threads;
         c.dec.doc = Some(doc);
         c.dec.area = None;
@@ -821,7 +791,6 @@ pub unsafe extern "C" fn opj_read_header(
         c.dec.next_tile = 0;
         c.dec.order.clear();
         c.dec.checked = false;
-        c.dec.clean.clear();
         c.dec.unknown_order = unknown_order;
         // SAFETY: `out` was checked not null on entry.
         unsafe { *out = image };
@@ -932,7 +901,356 @@ pub unsafe extern "C" fn opj_set_decode_area(
     1
 }
 
-unsafe fn decode_into(p: *mut c_void, image: *mut Image, tile: Option<u32>) -> c_int {
+impl Decoder {
+    fn materialize(&mut self, sp: *mut c_void) -> Result<(), String> {
+        if self.lazy.is_none() {
+            return Ok(());
+        }
+        // SAFETY: `sp` is null or a caller-provided stream handle.
+        let s = unsafe { stream(sp) }.ok_or("missing input stream for lazy decode")?;
+        // SAFETY: `s` has valid callbacks as configured on stream creation.
+        let mut data = unsafe { s.read_all() }?;
+        check_boxes(&data)?;
+        let doc = match Document::parse(&data) {
+            Ok(doc) => doc,
+            Err(e) if known_orders(&data).is_some() => {
+                let (fixed, _) = known_orders(&data).ok_or_else(|| e.to_string())?;
+                let doc = Document::parse(&fixed).map_err(|_| e.to_string())?;
+                data = Source::from(fixed);
+                doc
+            }
+            Err(e) => {
+                let fixed = open_ended(&data).ok_or_else(|| e.to_string())?;
+                let doc = Document::parse(&fixed).map_err(|_| e.to_string())?;
+                data = Source::from(fixed);
+                doc
+            }
+        };
+        let mut doc = doc;
+        doc.codestream.precise = use_precise();
+        check_header(&doc, self.flags)?;
+        self.data = Some(data);
+        self.doc = Some(doc);
+        self.lazy = None;
+        self.checked = false;
+        Ok(())
+    }
+
+    fn ensure_spans(&mut self, sp: *mut c_void) -> Result<bool, String> {
+        let Some(first_sot) = self.lazy.as_ref().and_then(|l| l.prefix.first_sot) else {
+            return Ok(false);
+        };
+        if self
+            .lazy
+            .as_ref()
+            .is_some_and(|l| l.spans.is_some())
+        {
+            return Ok(true);
+        }
+        // SAFETY: `sp` is null or a caller-provided stream handle.
+        let Some(s) = (unsafe { stream(sp) }) else {
+            return Ok(false);
+        };
+        // SAFETY: `s` is a valid seekable stream.
+        let Some(spans) = (unsafe { s.scan_tile_parts(first_sot) })? else {
+            return Ok(false);
+        };
+        if let Some(lazy) = self.lazy.as_mut() {
+            lazy.spans = Some(spans);
+        }
+        Ok(true)
+    }
+
+    fn prepare_decode(
+        &mut self,
+        sp: *mut c_void,
+        area: [u32; 4],
+        tile: Option<u32>,
+    ) -> Result<DecodeSource, String> {
+        if self.lazy.is_none() {
+            return Ok(DecodeSource::Full);
+        }
+        let full = self.full()?;
+        let whole_image = tile.is_none() && area == full;
+        let has_ppm = !self.doc()?.codestream.ppm.is_empty();
+        // SAFETY: `sp` is null or a caller-provided stream handle.
+        let seekable = unsafe { stream(sp) }.is_some_and(|s| s.is_seekable());
+        if whole_image || has_ppm || !seekable || !self.ensure_spans(sp)? {
+            self.materialize(sp)?;
+            return Ok(DecodeSource::Full);
+        }
+        let (total_bytes, need_bytes, want_spans): (u64, u64, Vec<TileSpan>) = {
+            let doc = self.doc()?;
+            let s = &doc.codestream.siz;
+            let (tw, th) = (s.tile_width.max(1), s.tile_height.max(1));
+            let across = s.tiles_across();
+            let (i0, j0, i1, j1) = match tile {
+                Some(t) => {
+                    let i = t % across.max(1);
+                    let j = t / across.max(1);
+                    (i, j, i, j)
+                }
+                None => (
+                    (area[0].saturating_sub(s.tile_x0)) / tw,
+                    (area[1].saturating_sub(s.tile_y0)) / th,
+                    (area[2].saturating_sub(1).saturating_sub(s.tile_x0)) / tw,
+                    (area[3].saturating_sub(1).saturating_sub(s.tile_y0)) / th,
+                ),
+            };
+            let spans = self
+                .lazy
+                .as_ref()
+                .and_then(|l| l.spans.as_ref())
+                .expect("scanned");
+            let mut total = 0u64;
+            let mut need = 0u64;
+            let mut selected = Vec::new();
+            for &tp in spans {
+                total += tp.len;
+                let t = tp.tile as u32;
+                let (i, j) = (t % across.max(1), t / across.max(1));
+                if i >= i0 && i <= i1 && j >= j0 && j <= j1 {
+                    need += tp.len;
+                    selected.push(tp);
+                }
+            }
+            (total, need, selected)
+        };
+        if total_bytes <= (16 << 10) || (tile.is_none() && need_bytes * 4 >= total_bytes * 3) {
+            self.materialize(sp)?;
+            return Ok(DecodeSource::Full);
+        }
+        if !self.lenient {
+            self.check_damage()?;
+        }
+        let main_len = {
+            let prefix = &self.lazy.as_ref().expect("lazy").prefix;
+            prefix.bytes.len() - prefix.cs_offset
+        };
+        let mut mini = Vec::with_capacity(main_len + need_bytes as usize + 2);
+        {
+            let prefix = &self.lazy.as_ref().expect("lazy").prefix;
+            mini.extend_from_slice(&prefix.bytes[prefix.cs_offset..]);
+        }
+        // SAFETY: `sp` was checked seekable above.
+        let s = unsafe { stream(sp) }.expect("seekable stream");
+        for tp in &want_spans {
+            let start = mini.len();
+            let len = usize::try_from(tp.len).map_err(|_| "tile-part too large")?;
+            mini.resize(start + len, 0);
+            // SAFETY: reading exact span bytes into `mini`.
+            let n = unsafe { s.read_at(tp.offset, &mut mini[start..start + len]) }?;
+            mini.truncate(start + n);
+            if n < len {
+                break;
+            }
+        }
+        mini.extend_from_slice(&[0xFF, 0xD9]);
+        let strict = !self.lenient;
+        let mut mini_doc = match strict && !want_spans.is_empty() {
+            true => Document::parse_strict(&mini),
+            false => Document::parse(&mini),
+        }
+        .map_err(|e| e.to_string())?;
+        mini_doc.codestream.strict = strict;
+        mini_doc.codestream.precise = use_precise();
+        Ok(DecodeSource::Subset {
+            doc: Box::new(mini_doc),
+            bytes: mini,
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode_to_image(
+    decode_doc: &Document,
+    decode_bytes: &[u8],
+    meta_doc: &Document,
+    meta_bytes: &[u8],
+    im: &mut Image,
+    area: [u32; 4],
+    view: &View,
+    threads: Threads,
+    reduce: u32,
+    flags: u32,
+    strict: bool,
+    picked: Option<&[usize]>,
+) -> Result<(), String> {
+    let siz = &decode_doc.codestream.siz.components;
+    if let Some(picked) = picked {
+        if picked.iter().any(|&i| i >= siz.len()) {
+            return Err("bad component".into());
+        }
+        let altered = untransformed_doc(decode_doc, strict);
+        let active = altered.as_ref().unwrap_or(decode_doc);
+        let image = with_threads(threads, || active.decode_view(decode_bytes, view))
+            .map_err(|e| e.to_string())?;
+        let specs: Vec<CompSpec> = picked
+            .iter()
+            .map(|&i| {
+                let comp = &image.components[i];
+                let z = &siz[i];
+                CompSpec {
+                    dx: z.dx as u32,
+                    dy: z.dy as u32,
+                    w: comp.width,
+                    h: comp.height,
+                    prec: comp.precision,
+                    signed: comp.signed,
+                    levels: meta_doc.codestream.coding_for(None, i as u16).levels as u32,
+                }
+            })
+            .collect();
+        let ptrs = alloc_image_comps(im, &specs, area, reduce)?;
+        for (slot, &i) in picked.iter().enumerate() {
+            let src = &image.components[i].data;
+            debug_assert_eq!(src.len(), ptrs[slot].1);
+            // SAFETY: `ptrs[slot].0` was allocated for `src.len()` samples.
+            unsafe { ptr::copy_nonoverlapping(src.as_ptr(), ptrs[slot].0, src.len()) };
+        }
+        colour(meta_doc, meta_bytes, im);
+        return Ok(());
+    }
+
+    if flags & IGNORE_PCLR_CMAP_CDEF == 0 {
+        check_channels(meta_doc)?;
+    }
+
+    if let Some(h) = palette_header(meta_doc, flags) {
+        let p = h.palette.as_ref().expect("checked");
+        let default: Vec<Mapping> = (0..p.columns.len())
+            .map(|i| Mapping {
+                component: 0,
+                palette_column: Some(i as u8),
+            })
+            .collect();
+        let cmap = h.mapping.as_deref().unwrap_or(&default);
+        let mut specs = Vec::with_capacity(cmap.len());
+        for m in cmap {
+            let comp_idx = m.component as usize;
+            let z = siz
+                .get(comp_idx)
+                .ok_or_else(|| format!("cmap names missing component {comp_idx}"))?;
+            let (w, h_px) = decode_doc
+                .view_size(view, Some(comp_idx))
+                .map_err(|e| e.to_string())?;
+            let (prec, signed) = match m.palette_column {
+                Some(col) => {
+                    p.values
+                        .get(col as usize)
+                        .ok_or_else(|| format!("no palette column {col}"))?;
+                    let depth = p.columns[col as usize];
+                    (depth.bits, depth.signed)
+                }
+                None => (z.precision, z.signed),
+            };
+            specs.push(CompSpec {
+                dx: z.dx as u32,
+                dy: z.dy as u32,
+                w,
+                h: h_px,
+                prec,
+                signed,
+                levels: meta_doc.codestream.coding_for(None, comp_idx as u16).levels as u32,
+            });
+        }
+        let ptrs = alloc_image_comps(im, &specs, area, reduce)?;
+        let mut dsts: Vec<&mut [i32]> = ptrs
+            .iter()
+            .map(|&(ptr, len)| {
+                // SAFETY: `alloc_image_comps` allocated `len` elements at `ptr` for each component.
+                unsafe { std::slice::from_raw_parts_mut(ptr, len) }
+            })
+            .collect();
+        let mut at = vec![0usize; cmap.len()];
+        let res = with_threads(threads, || {
+            decode_doc.decode_view_stripes(decode_bytes, view, &mut |stripe| {
+                for (j, m) in cmap.iter().enumerate() {
+                    let src = &stripe.components[m.component as usize].data;
+                    let end = at[j] + src.len();
+                    if end > dsts[j].len() {
+                        return Err(primejpeg::Error::Invalid {
+                            what: "palette",
+                            detail: "stripe exceeded component plane bounds".into(),
+                        });
+                    }
+                    let dst = &mut dsts[j][at[j]..end];
+                    match m.palette_column {
+                        None => dst.copy_from_slice(src),
+                        Some(col) => {
+                            let values = &p.values[col as usize];
+                            let last = values.len() as i64 - 1;
+                            for (d, &v) in dst.iter_mut().zip(src) {
+                                *d = values[(v as i64).clamp(0, last.max(0)) as usize];
+                            }
+                        }
+                    }
+                    at[j] = end;
+                }
+                Ok(())
+            })
+        });
+        if let Err(e) = res {
+            free_image_data(im);
+            return Err(e.to_string());
+        }
+        if let Some(defs) = channel_defs(meta_doc, flags) {
+            // SAFETY: `im.comps` holds `im.numcomps` initialized entries.
+            channels_image(
+                unsafe { std::slice::from_raw_parts_mut(im.comps, im.numcomps as usize) },
+                defs,
+            );
+        }
+        colour(meta_doc, meta_bytes, im);
+        return Ok(());
+    }
+
+    let mut specs = Vec::with_capacity(siz.len());
+    for (i, z) in siz.iter().enumerate() {
+        let (w, h) = decode_doc
+            .view_size(view, Some(i))
+            .map_err(|e| e.to_string())?;
+        specs.push(CompSpec {
+            dx: z.dx as u32,
+            dy: z.dy as u32,
+            w,
+            h,
+            prec: z.precision,
+            signed: z.signed,
+            levels: meta_doc.codestream.coding_for(None, i as u16).levels as u32,
+        });
+    }
+    let ptrs = alloc_image_comps(im, &specs, area, reduce)?;
+    let mut slices: Vec<&mut [i32]> = ptrs
+        .iter()
+        .map(|&(ptr, len)| {
+            // SAFETY: `alloc_image_comps` allocated `len` elements at `ptr` for each component.
+            unsafe { std::slice::from_raw_parts_mut(ptr, len) }
+        })
+        .collect();
+    if let Err(e) = with_threads(threads, || {
+        decode_doc.decode_view_planes(decode_bytes, view, &mut slices)
+    }) {
+        free_image_data(im);
+        return Err(e.to_string());
+    }
+    if let Some(defs) = channel_defs(meta_doc, flags) {
+        // SAFETY: `im.comps` holds `im.numcomps` initialized entries.
+        channels_image(
+            unsafe { std::slice::from_raw_parts_mut(im.comps, im.numcomps as usize) },
+            defs,
+        );
+    }
+    colour(meta_doc, meta_bytes, im);
+    Ok(())
+}
+
+unsafe fn decode_into(
+    p: *mut c_void,
+    sp: *mut c_void,
+    image: *mut Image,
+    tile: Option<u32>,
+) -> c_int {
     // SAFETY: `p` is null or a codec from `opj_create_*` that has not been destroyed, and `image`
     // null or an image the caller holds.
     let (Some(c), Some(im)) = (unsafe { codec(p) }, unsafe { image.as_mut() }) else {
@@ -959,27 +1277,75 @@ unsafe fn decode_into(p: *mut c_void, image: *mut Image, tile: Option<u32>) -> c
                 None => c.dec.full()?,
             },
         };
-        c.dec.check_damage(area)?;
-        let outs = c.dec.components(area, true)?;
-        fill(c, im, area, outs)
+        let source = c.dec.prepare_decode(sp, area, tile)?;
+        c.dec.check_damage()?;
+        let strict = !c.dec.lenient;
+        let reduce = c.dec.reduce;
+        let flags = c.dec.flags;
+        let view = c.dec.view(area)?;
+        let picked = c.dec.picked.clone();
+        if let DecodeSource::Full = &source
+            && let Some(doc) = c.dec.doc.as_mut()
+        {
+            doc.codestream.strict = strict;
+        }
+        let threads = c.dec.threads_mode();
+        match source {
+            DecodeSource::Full => {
+                let doc = c.dec.doc.as_ref().expect("doc");
+                let bytes = c.dec.bytes();
+                decode_to_image(
+                    doc,
+                    bytes,
+                    doc,
+                    bytes,
+                    im,
+                    area,
+                    &view,
+                    threads,
+                    reduce,
+                    flags,
+                    strict,
+                    picked.as_deref(),
+                )
+            }
+            DecodeSource::Subset { doc, bytes } => {
+                let meta_doc = c.dec.doc.as_ref().expect("doc");
+                let meta_bytes = c.dec.bytes();
+                decode_to_image(
+                    &doc,
+                    &bytes,
+                    meta_doc,
+                    meta_bytes,
+                    im,
+                    area,
+                    &view,
+                    threads,
+                    reduce,
+                    flags,
+                    strict,
+                    picked.as_deref(),
+                )
+            }
+        }
     })
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn opj_decode(p: *mut c_void, _s: *mut c_void, image: *mut Image) -> c_int {
+pub unsafe extern "C" fn opj_decode(p: *mut c_void, s: *mut c_void, image: *mut Image) -> c_int {
     // SAFETY: the arguments are the caller's, under this function's own contract.
-    unsafe { decode_into(p, image, None) }
+    unsafe { decode_into(p, s, image, None) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn opj_get_decoded_tile(
     p: *mut c_void,
-    _s: *mut c_void,
+    s: *mut c_void,
     image: *mut Image,
     tile: u32,
 ) -> c_int {
     // SAFETY: the arguments are the caller's, under this function's own contract.
-    unsafe { decode_into(p, image, Some(tile)) }
+    unsafe { decode_into(p, s, image, Some(tile)) }
 }
 
 #[unsafe(no_mangle)]
@@ -1030,7 +1396,7 @@ impl Decoder {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn opj_read_tile_header(
     p: *mut c_void,
-    _s: *mut c_void,
+    s: *mut c_void,
     index: *mut u32,
     size: *mut u32,
     x0: *mut i32,
@@ -1048,18 +1414,31 @@ pub unsafe extern "C" fn opj_read_tile_header(
         return 0;
     }
     guard(c, |c| {
-        let doc = c.dec.doc()?;
-        let n = doc.codestream.siz.components.len() as u32;
         if c.dec.order.is_empty() {
+            if c.dec.lazy.is_some() && !c.dec.ensure_spans(s)? {
+                c.dec.materialize(s)?;
+            }
+            let doc = c.dec.doc()?;
             let count = doc.codestream.siz.tile_count().min(u32::MAX as u64) as u32;
             let mut order: Vec<u32> = Vec::new();
-            for t in doc.codestream.tile_parts.iter().map(|p| p.tile as u32) {
-                if t < count && !order.contains(&t) {
+            let mut seen = HashSet::new();
+            let mut push_tile = |t: u32| {
+                if t < count && seen.insert(t) {
                     order.push(t);
+                }
+            };
+            if let Some(spans) = c.dec.lazy.as_ref().and_then(|l| l.spans.as_ref()) {
+                for tp in spans {
+                    push_tile(tp.tile as u32);
+                }
+            } else {
+                for tp in &doc.codestream.tile_parts {
+                    push_tile(tp.tile as u32);
                 }
             }
             c.dec.order = order;
         }
+        let n = c.dec.doc()?.codestream.siz.components.len() as u32;
         while (c.dec.next_tile as usize) < c.dec.order.len() {
             let t = c.dec.order[c.dec.next_tile as usize];
             c.dec.next_tile += 1;
@@ -1099,7 +1478,7 @@ pub unsafe extern "C" fn opj_decode_tile_data(
     t: u32,
     buf: *mut u8,
     len: u32,
-    _s: *mut c_void,
+    s: *mut c_void,
 ) -> c_int {
     // SAFETY: `p` is null or a codec from `opj_create_*` that has not been destroyed.
     let Some(c) = (unsafe { codec(p) }) else {
@@ -1113,40 +1492,66 @@ pub unsafe extern "C" fn opj_decode_tile_data(
             .dec
             .tile_box(t)?
             .ok_or("tile is outside the decode area")?;
-        c.dec.check_damage(b)?;
-        if (len as usize) < c.dec.tile_size(b)? {
+        let source = c.dec.prepare_decode(s, b, Some(t))?;
+        c.dec.check_damage()?;
+        let need = c.dec.tile_size(b)?;
+        if (len as usize) < need {
             return Err("tile buffer is too small".into());
         }
-        let saved = c.dec.picked.take();
-        let outs = c.dec.components(b, false);
-        c.dec.picked = saved;
-        let outs = outs?;
+        let strict = !c.dec.lenient;
+        let view = c.dec.view(b)?;
+        if let DecodeSource::Full = &source
+            && let Some(doc) = c.dec.doc.as_mut()
+        {
+            doc.codestream.strict = strict;
+        }
+        let threads = c.dec.threads_mode();
+        let (decode_doc, decode_bytes): (&Document, &[u8]) = match &source {
+            DecodeSource::Full => (c.dec.doc.as_ref().expect("doc"), c.dec.bytes()),
+            DecodeSource::Subset { doc, bytes } => (doc, bytes),
+        };
+        let comps = &decode_doc.codestream.siz.components;
+        let mut sizes = Vec::with_capacity(comps.len());
+        let mut offs = Vec::with_capacity(comps.len());
+        let mut total = 0usize;
+        for (j, z) in comps.iter().enumerate() {
+            let (w, h) = decode_doc
+                .view_size(&view, Some(j))
+                .map_err(|e| e.to_string())?;
+            let bpc = bytes_per(z.precision as u32);
+            let comp_bytes = w as usize * h as usize * bpc;
+            offs.push(total);
+            sizes.push(bpc);
+            total = total.checked_add(comp_bytes).ok_or("tile too large")?;
+        }
         // SAFETY: `buf` is not null, and the caller says it holds `len` bytes.
         let out = unsafe { std::slice::from_raw_parts_mut(buf, len as usize) };
-        let mut at = 0;
-        let siz = &c.dec.doc()?.codestream.siz.components;
-        let total: usize = outs
-            .iter()
-            .zip(siz)
-            .map(|(o, z)| o.comp.data.len() * bytes_per(z.precision as u32))
-            .sum();
         if total > out.len() {
             return Err(format!(
                 "tile {t} decoded to {total} bytes, more than the {} announced",
                 out.len()
             ));
         }
-        for (o, z) in outs.iter().zip(siz) {
-            let size = bytes_per(z.precision as u32);
-            for &v in &o.comp.data {
-                match size {
-                    1 => out[at] = v as u8,
-                    2 => out[at..at + 2].copy_from_slice(&(v as u16).to_ne_bytes()),
-                    _ => out[at..at + 4].copy_from_slice(&v.to_ne_bytes()),
+        let mut cursors = offs;
+        with_threads(threads, || {
+            decode_doc.decode_view_stripes(decode_bytes, &view, &mut |stripe| {
+                for (j, comp) in stripe.components.iter().enumerate() {
+                    let bpc = sizes[j];
+                    let mut at = cursors[j];
+                    for &v in &comp.data {
+                        match bpc {
+                            1 => out[at] = v as u8,
+                            2 => out[at..at + 2].copy_from_slice(&(v as u16).to_ne_bytes()),
+                            _ => out[at..at + 4].copy_from_slice(&v.to_ne_bytes()),
+                        }
+                        at += bpc;
+                    }
+                    cursors[j] = at;
                 }
-                at += size;
-            }
-        }
+                Ok(())
+            })
+        })
+        .map_err(|e| e.to_string())?;
         Ok(())
     })
 }

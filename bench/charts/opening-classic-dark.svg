@@ -21,18 +21,18 @@
 <text x="236" y="291.0" font-size="12" text-anchor="end" fill="#8b9096">Rust</text>
 <rect x="250" y="260.0" width="311.2" height="30" rx="2" fill="#4b4e56"/>
 <text x="569.2" y="281.0" font-size="17" fill="#dddddd">1,651 s</text>
-<text x="236" y="329.0" font-size="17" text-anchor="end" fill="#f0f0f0">Kakadu</text>
-<text x="236" y="345.0" font-size="12" text-anchor="end" fill="#8b9096">C++</text>
-<rect x="250" y="314.0" width="336.2" height="30" rx="2" fill="#4b4e56"/>
-<text x="594.2" y="335.0" font-size="17" fill="#dddddd">1,784 s</text>
-<text x="236" y="383.0" font-size="17" text-anchor="end" fill="#f0f0f0">Grok</text>
+<text x="236" y="329.0" font-size="17" text-anchor="end" fill="#f0f0f0">PrimeJPEG as OpenJPEG</text>
+<text x="236" y="345.0" font-size="12" text-anchor="end" fill="#8b9096">Rust</text>
+<rect x="250" y="314.0" width="319.2" height="30" rx="2" fill="#1f5fae"/>
+<text x="577.2" y="335.0" font-size="17" fill="#dddddd">1,694 s</text>
+<text x="236" y="383.0" font-size="17" text-anchor="end" fill="#f0f0f0">Kakadu</text>
 <text x="236" y="399.0" font-size="12" text-anchor="end" fill="#8b9096">C++</text>
-<rect x="250" y="368.0" width="364.2" height="30" rx="2" fill="#4b4e56"/>
-<text x="622.2" y="389.0" font-size="17" fill="#dddddd">1,932 s</text>
-<text x="236" y="437.0" font-size="17" text-anchor="end" fill="#f0f0f0">PrimeJPEG as OpenJPEG</text>
-<text x="236" y="453.0" font-size="12" text-anchor="end" fill="#8b9096">Rust</text>
-<rect x="250" y="422.0" width="384.1" height="30" rx="2" fill="#1f5fae"/>
-<text x="642.1" y="443.0" font-size="17" fill="#dddddd">2,038 s</text>
+<rect x="250" y="368.0" width="336.2" height="30" rx="2" fill="#4b4e56"/>
+<text x="594.2" y="389.0" font-size="17" fill="#dddddd">1,784 s</text>
+<text x="236" y="437.0" font-size="17" text-anchor="end" fill="#f0f0f0">Grok</text>
+<text x="236" y="453.0" font-size="12" text-anchor="end" fill="#8b9096">C++</text>
+<rect x="250" y="422.0" width="364.2" height="30" rx="2" fill="#4b4e56"/>
+<text x="622.2" y="443.0" font-size="17" fill="#dddddd">1,932 s</text>
 <text x="236" y="491.0" font-size="17" text-anchor="end" fill="#f0f0f0">OpenHTJ2K</text>
 <text x="236" y="507.0" font-size="12" text-anchor="end" fill="#8b9096">C++</text>
 <rect x="250" y="476.0" width="398.8" height="30" rx="2" fill="#4b4e56"/>
@@ -64,22 +64,22 @@
 <text x="236" y="841.0" font-size="12" text-anchor="end" fill="#8b9096">C++</text>
 <rect x="250" y="810.0" width="112.9" height="30" rx="2" fill="#4b4e56"/>
 <text x="370.9" y="831.0" font-size="17" fill="#dddddd">292 s</text>
-<text x="236" y="879.0" font-size="17" text-anchor="end" fill="#f0f0f0">j2k</text>
+<text x="236" y="879.0" font-size="17" text-anchor="end" fill="#f0f0f0">PrimeJPEG as OpenJPEG</text>
 <text x="236" y="895.0" font-size="12" text-anchor="end" fill="#8b9096">Rust</text>
-<rect x="250" y="864.0" width="170.1" height="30" rx="2" fill="#4b4e56"/>
-<text x="428.1" y="885.0" font-size="17" fill="#dddddd">440 s</text>
-<text x="236" y="933.0" font-size="17" text-anchor="end" fill="#f0f0f0">Grok</text>
-<text x="236" y="949.0" font-size="12" text-anchor="end" fill="#8b9096">C++</text>
-<rect x="250" y="918.0" width="177.6" height="30" rx="2" fill="#4b4e56"/>
-<text x="435.6" y="939.0" font-size="17" fill="#dddddd">460 s</text>
-<text x="236" y="987.0" font-size="17" text-anchor="end" fill="#f0f0f0">OpenHTJ2K</text>
+<rect x="250" y="864.0" width="129.5" height="30" rx="2" fill="#1f5fae"/>
+<text x="387.5" y="885.0" font-size="17" fill="#dddddd">335 s</text>
+<text x="236" y="933.0" font-size="17" text-anchor="end" fill="#f0f0f0">j2k</text>
+<text x="236" y="949.0" font-size="12" text-anchor="end" fill="#8b9096">Rust</text>
+<rect x="250" y="918.0" width="170.1" height="30" rx="2" fill="#4b4e56"/>
+<text x="428.1" y="939.0" font-size="17" fill="#dddddd">440 s</text>
+<text x="236" y="987.0" font-size="17" text-anchor="end" fill="#f0f0f0">Grok</text>
 <text x="236" y="1003.0" font-size="12" text-anchor="end" fill="#8b9096">C++</text>
-<rect x="250" y="972.0" width="272.7" height="30" rx="2" fill="#4b4e56"/>
-<text x="530.7" y="993.0" font-size="17" fill="#dddddd">706 s</text>
-<text x="236" y="1041.0" font-size="17" text-anchor="end" fill="#f0f0f0">PrimeJPEG as OpenJPEG</text>
-<text x="236" y="1057.0" font-size="12" text-anchor="end" fill="#8b9096">Rust</text>
-<rect x="250" y="1026.0" width="295.8" height="30" rx="2" fill="#1f5fae"/>
-<text x="553.8" y="1047.0" font-size="17" fill="#dddddd">766 s</text>
+<rect x="250" y="972.0" width="177.6" height="30" rx="2" fill="#4b4e56"/>
+<text x="435.6" y="993.0" font-size="17" fill="#dddddd">460 s</text>
+<text x="236" y="1041.0" font-size="17" text-anchor="end" fill="#f0f0f0">OpenHTJ2K</text>
+<text x="236" y="1057.0" font-size="12" text-anchor="end" fill="#8b9096">C++</text>
+<rect x="250" y="1026.0" width="272.7" height="30" rx="2" fill="#4b4e56"/>
+<text x="530.7" y="1047.0" font-size="17" fill="#dddddd">706 s</text>
 <text x="236" y="1095.0" font-size="17" text-anchor="end" fill="#f0f0f0">OpenJPEG</text>
 <text x="236" y="1111.0" font-size="12" text-anchor="end" fill="#8b9096">C</text>
 <rect x="250" y="1080.0" width="600.0" height="30" rx="2" fill="#4b4e56"/>
