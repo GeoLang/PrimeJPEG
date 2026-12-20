@@ -497,8 +497,8 @@ fn seekable_stream_opens_header_and_single_tile_lazily() {
             let comp0 = &*(*image).comps;
             assert_eq!((comp0.w, comp0.h, comp0.x0, comp0.y0), (64, 64, 64, 64));
             let got = std::slice::from_raw_parts(comp0.data, 64 * 64);
-            let want = ((64u32.wrapping_mul(37) ^ 64u32.wrapping_mul(53) ^ (64 * 64 / 11)) & 255)
-                as i32;
+            let want =
+                ((64u32.wrapping_mul(37) ^ 64u32.wrapping_mul(53) ^ (64 * 64 / 11)) & 255) as i32;
             assert_eq!(got[0], want);
 
             // Also verify `opj_decode_tile_data` on tile 6.
@@ -507,8 +507,8 @@ fn seekable_stream_opens_header_and_single_tile_lazily() {
                 opj_decode_tile_data(codec, 6, tile_buf.as_mut_ptr(), tile_buf.len() as u32, s),
                 1
             );
-            let want6 = ((128u32.wrapping_mul(37) ^ 64u32.wrapping_mul(53) ^ (128 * 64 / 11))
-                & 255) as u8;
+            let want6 =
+                ((128u32.wrapping_mul(37) ^ 64u32.wrapping_mul(53) ^ (128 * 64 / 11)) & 255) as u8;
             assert_eq!(tile_buf[0], want6);
 
             opj_image_destroy(image);
@@ -590,8 +590,8 @@ fn concurrent_host_threads_decode_with_opj_set_threads() {
                 );
                 assert_eq!(
                     data[256 * 255 + 255],
-                    ((255u32.wrapping_mul(37) ^ 255u32.wrapping_mul(53) ^ (255 * 255 / 11))
-                        & 255) as i32
+                    ((255u32.wrapping_mul(37) ^ 255u32.wrapping_mul(53) ^ (255 * 255 / 11)) & 255)
+                        as i32
                 );
                 opj_image_destroy(image);
                 opj_stream_destroy(s);
@@ -603,4 +603,3 @@ fn concurrent_host_threads_decode_with_opj_set_threads() {
         h.join().unwrap();
     }
 }
-

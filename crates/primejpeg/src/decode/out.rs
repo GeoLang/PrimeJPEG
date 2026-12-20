@@ -1220,7 +1220,11 @@ fn pack32_three<T: Whole>(
         .with_min_len(super::task(l.w))
         .for_each(|y| {
             let at = dwt::level_at(l, p.sy + y) * l.w;
-            let lines = [&v[0][at..at + l.w], &v[1][at..at + l.w], &v[2][at..at + l.w]];
+            let lines = [
+                &v[0][at..at + l.w],
+                &v[1][at..at + l.w],
+                &v[2][at..at + l.w],
+            ];
             let (o0, o1, o2) = (p.row(&out[0], y), p.row(&out[1], y), p.row(&out[2], y));
             wide(
                 #[inline(always)]
@@ -3779,10 +3783,8 @@ mod pack {
                 }))
             };
             let (l, h) = (side(&lo), side(&hi));
-            let l0: [int32x4_t; C] =
-                std::array::from_fn(|j| fix(vmovl_s16(vget_low_s16(l[j])), j));
-            let h0: [int32x4_t; C] =
-                std::array::from_fn(|j| fix(vmovl_s16(vget_low_s16(h[j])), j));
+            let l0: [int32x4_t; C] = std::array::from_fn(|j| fix(vmovl_s16(vget_low_s16(l[j])), j));
+            let h0: [int32x4_t; C] = std::array::from_fn(|j| fix(vmovl_s16(vget_low_s16(h[j])), j));
             let l1: [int32x4_t; C] = std::array::from_fn(|j| fix(vmovl_high_s16(l[j]), j));
             let h1: [int32x4_t; C] = std::array::from_fn(|j| fix(vmovl_high_s16(h[j]), j));
             // SAFETY: bounds checked above (`i + 8 <= n`).
@@ -3855,9 +3857,14 @@ mod pack {
         };
         let raw = fixed::raw;
         match (out.len(), lo, hi, mct) {
-            (1, &[l], &[h], _) => {
-                pairs32_with(out, [raw(l)], [raw(h)], n, |[x]| [vqrdmulhq_s16(x, per)], fix)
-            }
+            (1, &[l], &[h], _) => pairs32_with(
+                out,
+                [raw(l)],
+                [raw(h)],
+                n,
+                |[x]| [vqrdmulhq_s16(x, per)],
+                fix,
+            ),
             (3, &[a, b, c], &[d, e, f], true) => {
                 pairs32_with(out, [a, b, c].map(raw), [d, e, f].map(raw), n, ict, fix)
             }

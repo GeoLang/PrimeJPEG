@@ -2095,7 +2095,8 @@ pub fn decode(
 }
 
 /// Decodes the reference-grid `area` at `reduce` straight into caller-owned component `planes`
-/// matching [`output_specs`], skipping intermediate row buffers and copies.
+/// matching the component specs returned for `(cs, reduce, area)`, skipping intermediate row
+/// buffers and copies.
 pub fn decode_planes(
     cs: &Codestream,
     data: &[u8],

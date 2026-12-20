@@ -132,10 +132,7 @@ impl Stream {
                         if !read_exact_opt(self, pos + 8, &mut bh[8..16])? {
                             return Ok(None);
                         }
-                        (
-                            16usize,
-                            u64::from_be_bytes(bh[8..16].try_into().unwrap()),
-                        )
+                        (16usize, u64::from_be_bytes(bh[8..16].try_into().unwrap()))
                     }
                     0 => (8usize, max_len.saturating_sub(pos)),
                     n => (8usize, n),

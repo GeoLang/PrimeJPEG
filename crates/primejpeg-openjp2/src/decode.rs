@@ -940,11 +940,7 @@ impl Decoder {
         let Some(first_sot) = self.lazy.as_ref().and_then(|l| l.prefix.first_sot) else {
             return Ok(false);
         };
-        if self
-            .lazy
-            .as_ref()
-            .is_some_and(|l| l.spans.is_some())
-        {
+        if self.lazy.as_ref().is_some_and(|l| l.spans.is_some()) {
             return Ok(true);
         }
         // SAFETY: `sp` is null or a caller-provided stream handle.

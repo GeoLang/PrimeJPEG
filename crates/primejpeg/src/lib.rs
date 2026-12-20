@@ -277,7 +277,8 @@ fn inside() -> bool {
     // Whether this is one of the pool's threads is asked of the pool: without threads rayon
     // makes the first thread that uses it a worker of its own, global pool, for good.
     if cfg!(target_family = "wasm") {
-        let pooled = || matches!(POOL.get(), Some((_, Some(p))) if p.current_thread_index().is_some());
+        let pooled =
+            || matches!(POOL.get(), Some((_, Some(p))) if p.current_thread_index().is_some());
         return SPAWN.get().is_none() || SERIAL.get() || pooled();
     }
     rayon::current_thread_index().is_some() && (SERIAL.get() || !alone())

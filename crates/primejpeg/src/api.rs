@@ -351,7 +351,8 @@ impl Document {
         let area = self.window(view.region)?;
         let doc = self.narrow(file, view);
         let cs = &doc.codestream;
-        let damage = image::decode_planes(cs, doc.codestream_bytes(file), view.reduce, area, planes)?;
+        let damage =
+            image::decode_planes(cs, doc.codestream_bytes(file), view.reduce, area, planes)?;
         Ok(cs.warnings.iter().cloned().chain(damage).collect())
     }
 
