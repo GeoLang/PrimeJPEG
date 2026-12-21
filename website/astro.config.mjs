@@ -3,7 +3,7 @@ import sitemap from '@astrojs/sitemap';
 import starlight from '@astrojs/starlight';
 
 // The address the site is served from: canonical links, the sitemap and social cards use it.
-// The demo's codec may start threads only on a cross-origin isolated page; public/_headers says
+// The demo's codec may start threads only on a cross-origin isolated page; vercel.json says
 // the same to the host that serves the built site.
 const isolated = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' };
 
