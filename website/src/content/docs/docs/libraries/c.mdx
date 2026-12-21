@@ -20,9 +20,9 @@ PrimeJPEG has a plain C API: one header, `primejpeg.h`, and one library, `libpri
 
    ```sh
    # Apple silicon. For an Intel Mac, use x86_64-apple-darwin.
-   curl -LO https://github.com/alam00000/PrimeJPEG/releases/download/v0.1.3/primejpeg-v0.1.3-aarch64-apple-darwin.tar.gz
-   tar xzf primejpeg-v0.1.3-aarch64-apple-darwin.tar.gz
-   mv primejpeg-v0.1.3-aarch64-apple-darwin primejpeg
+   curl -LO https://github.com/alam00000/PrimeJPEG/releases/download/v0.1.5/primejpeg-v0.1.5-aarch64-apple-darwin.tar.gz
+   tar xzf primejpeg-v0.1.5-aarch64-apple-darwin.tar.gz
+   mv primejpeg-v0.1.5-aarch64-apple-darwin primejpeg
    ```
 
    </TabItem>
@@ -30,15 +30,15 @@ PrimeJPEG has a plain C API: one header, `primejpeg.h`, and one library, `libpri
 
    ```sh
    # x86-64. For Arm, use aarch64-unknown-linux-gnu.
-   curl -LO https://github.com/alam00000/PrimeJPEG/releases/download/v0.1.3/primejpeg-v0.1.3-x86_64-unknown-linux-gnu.tar.gz
-   tar xzf primejpeg-v0.1.3-x86_64-unknown-linux-gnu.tar.gz
-   mv primejpeg-v0.1.3-x86_64-unknown-linux-gnu primejpeg
+   curl -LO https://github.com/alam00000/PrimeJPEG/releases/download/v0.1.5/primejpeg-v0.1.5-x86_64-unknown-linux-gnu.tar.gz
+   tar xzf primejpeg-v0.1.5-x86_64-unknown-linux-gnu.tar.gz
+   mv primejpeg-v0.1.5-x86_64-unknown-linux-gnu primejpeg
    ```
 
    </TabItem>
    <TabItem label="Windows">
 
-   Download `primejpeg-v0.1.3-x86_64-pc-windows-msvc.zip` from the [release page](https://github.com/alam00000/PrimeJPEG/releases), unzip it, and rename the folder to `primejpeg`.
+   Download `primejpeg-v0.1.5-x86_64-pc-windows-msvc.zip` from the [release page](https://github.com/alam00000/PrimeJPEG/releases), unzip it, and rename the folder to `primejpeg`.
 
    </TabItem>
    </Tabs>
@@ -314,7 +314,7 @@ error 2: missing.jp2: No such file or directory (os error 2)
 | `pj_set_precise(true)`, `pj_set_exact(true)` | Decode lossy files in full floating point, or in 64-bit |
 | `pj_set_message_handler(fn, user)` | Where warnings and errors go as they happen |
 | `pj_set_spawner(fn, user)` | Start worker threads through your own function |
-| `pj_version()` | The library's version, such as `"0.1.3"` |
+| `pj_version()` | The library's version, such as `"0.1.5"` |
 
 ### Threads
 

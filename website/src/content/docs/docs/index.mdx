@@ -52,7 +52,7 @@ console.log(image.width, image.height, image.channels)
 <TabItem label="Browser">
 
 ```js
-import init, { Decoder } from 'https://cdn.jsdelivr.net/npm/primejpeg-wasm@0.1.3/primejpeg_wasm.js'
+import init, { Decoder } from 'https://cdn.jsdelivr.net/npm/primejpeg-wasm@0.1.5/primejpeg_wasm.js'
 
 await init()
 const image = new Decoder(bytes).decode({ colour: true }) // bytes is a Uint8Array

@@ -22,18 +22,18 @@ cargo install primejpeg-cli
 
 ```sh
 # macOS, Apple silicon. Change the name for your machine.
-curl -LO https://github.com/alam00000/PrimeJPEG/releases/download/v0.1.3/primejpeg-v0.1.3-aarch64-apple-darwin.tar.gz
-tar xzf primejpeg-v0.1.3-aarch64-apple-darwin.tar.gz
-sudo cp primejpeg-v0.1.3-aarch64-apple-darwin/bin/primejpeg /usr/local/bin/
+curl -LO https://github.com/alam00000/PrimeJPEG/releases/download/v0.1.5/primejpeg-v0.1.5-aarch64-apple-darwin.tar.gz
+tar xzf primejpeg-v0.1.5-aarch64-apple-darwin.tar.gz
+sudo cp primejpeg-v0.1.5-aarch64-apple-darwin/bin/primejpeg /usr/local/bin/
 ```
 
 | Machine | File |
 |---|---|
-| macOS, Apple silicon | `primejpeg-v0.1.3-aarch64-apple-darwin.tar.gz` |
-| macOS, Intel | `primejpeg-v0.1.3-x86_64-apple-darwin.tar.gz` |
-| Linux, x86-64 | `primejpeg-v0.1.3-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux, Arm | `primejpeg-v0.1.3-aarch64-unknown-linux-gnu.tar.gz` |
-| Windows, x86-64 | `primejpeg-v0.1.3-x86_64-pc-windows-msvc.zip` |
+| macOS, Apple silicon | `primejpeg-v0.1.5-aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `primejpeg-v0.1.5-x86_64-apple-darwin.tar.gz` |
+| Linux, x86-64 | `primejpeg-v0.1.5-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux, Arm | `primejpeg-v0.1.5-aarch64-unknown-linux-gnu.tar.gz` |
+| Windows, x86-64 | `primejpeg-v0.1.5-x86_64-pc-windows-msvc.zip` |
 
 **Check it works:**
 
@@ -42,7 +42,7 @@ primejpeg --version
 ```
 
 ```txt title="Output"
-primejpeg 0.1.3
+primejpeg 0.1.5
 ```
 
 </TabItem>
@@ -110,7 +110,7 @@ With no build step, import it from a CDN in a module script:
 
 ```html
 <script type="module">
-  import init, { Decoder } from 'https://cdn.jsdelivr.net/npm/primejpeg-wasm@0.1.3/primejpeg_wasm.js'
+  import init, { Decoder } from 'https://cdn.jsdelivr.net/npm/primejpeg-wasm@0.1.5/primejpeg_wasm.js'
 </script>
 ```
 
@@ -144,12 +144,12 @@ Next: the [Rust guide](/docs/libraries/rust/).
 Each [release](https://github.com/alam00000/PrimeJPEG/releases) has the shared and static library and `primejpeg.h`, for Linux, macOS and Windows. The file names are the same as [the command-line tool's](#the-command-line-tool): the archive holds both.
 
 ```sh
-curl -LO https://github.com/alam00000/PrimeJPEG/releases/download/v0.1.3/primejpeg-v0.1.3-x86_64-unknown-linux-gnu.tar.gz
-tar xzf primejpeg-v0.1.3-x86_64-unknown-linux-gnu.tar.gz
+curl -LO https://github.com/alam00000/PrimeJPEG/releases/download/v0.1.5/primejpeg-v0.1.5-x86_64-unknown-linux-gnu.tar.gz
+tar xzf primejpeg-v0.1.5-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 ```txt title="What you get"
-primejpeg-v0.1.3-x86_64-unknown-linux-gnu/
+primejpeg-v0.1.5-x86_64-unknown-linux-gnu/
   bin/primejpeg                 the command-line tool
   include/primejpeg.h           the header
   lib/libprimejpeg_capi.so      the shared library
