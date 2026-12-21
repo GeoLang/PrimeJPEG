@@ -1,44 +1,110 @@
 #!/usr/bin/env bash
 # release.sh : automates a PrimeJPEG release end to end.
 #
-#   scripts/release.sh <version>                    prepare, tag, wait for release workflow, bump website
-#   scripts/release.sh <version> --prepare-only     bump packages + Cargo.lock + CHANGELOG.md and check
-#   scripts/release.sh <version> --website-only     bump website package + docs for an already-live release
-#   scripts/release.sh <version> --no-push          edit/check locally without pushing commits or tags
-#   scripts/release.sh <version> --yes              skip confirmation prompts
+#   scripts/release.sh <major|minor|patch|X.Y.Z> [options]
+#
+#   scripts/release.sh patch                        bump X.Y.(Z+1), tag, wait for release workflow, bump website
+#   scripts/release.sh minor                        bump X.(Y+1).0, tag, wait for release workflow, bump website
+#   scripts/release.sh major                        bump (X+1).0.0, tag, wait for release workflow, bump website
+#   scripts/release.sh <X.Y.Z>                      release an explicit semver version
+#
+# Options:
+#   --prepare-only                                  bump packages + Cargo.lock + CHANGELOG.md and check
+#   --website-only                                  bump website package + docs for an already-live X.Y.Z release
+#   --no-push                                       edit/check locally without pushing commits or tags
+#   --dry-run                                       print resolved version and exit without editing files
+#   --yes, -y                                       skip confirmation prompts
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 usage() {
-  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
-  exit 1
+  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+  exit "${1:-1}"
 }
 
-[ $# -ge 1 ] || usage
-VERSION="$1"
-shift
-
-case "$VERSION" in
-  [0-9]*.[0-9]*.[0-9]*) ;;
-  *) echo "error: invalid version '$VERSION' (expected X.Y.Z)" >&2; exit 1 ;;
-esac
-
+TARGET=""
 MODE="full"
 PUSH=1
 YES=0
+DRY_RUN=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --prepare-only) MODE="prepare" ;;
     --website-only) MODE="website" ;;
     --no-push) PUSH=0 ;;
+    --dry-run) DRY_RUN=1; PUSH=0 ;;
     --yes|-y) YES=1 ;;
-    -h|--help) usage ;;
-    *) echo "error: unknown option '$1'" >&2; usage ;;
+    -h|--help) usage 0 ;;
+    -*) echo "error: unknown option '$1'" >&2; usage 1 ;;
+    *)
+      [ -z "$TARGET" ] || { echo "error: unexpected argument '$1'" >&2; usage 1; }
+      TARGET="$1"
+      ;;
   esac
   shift
 done
+
+[ -n "$TARGET" ] || usage 1
+
+current_version() {
+  python3 - <<'PY'
+import pathlib, re
+m = re.search(r'^\[workspace\.package\]\nversion = "([^"]+)"', pathlib.Path("Cargo.toml").read_text(), re.MULTILINE)
+if not m:
+    raise SystemExit("error: could not read workspace version from Cargo.toml")
+print(m.group(1))
+PY
+}
+
+resolve_version() {
+  local target="$1"
+  local cur
+  cur="$(current_version)"
+  case "$target" in
+    major|minor|patch)
+      if [ "$MODE" = "website" ]; then
+        echo "error: --website-only requires an explicit X.Y.Z version (current Cargo.toml is $cur)" >&2
+        exit 1
+      fi
+      python3 - "$cur" "$target" <<'PY'
+import sys
+cur, kind = sys.argv[1], sys.argv[2]
+parts = cur.split(".")
+if len(parts) != 3 or not all(p.isdigit() for p in parts):
+    raise SystemExit(f"error: unsupported current version '{cur}'")
+maj, min_, pat = map(int, parts)
+if kind == "major":
+    print(f"{maj + 1}.0.0")
+elif kind == "minor":
+    print(f"{maj}.{min_ + 1}.0")
+else:
+    print(f"{maj}.{min_}.{pat + 1}")
+PY
+      ;;
+    [0-9]*.[0-9]*.[0-9]*)
+      if ! python3 - "$target" <<'PY'
+import re, sys
+if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', sys.argv[1]):
+    sys.exit(1)
+PY
+      then
+        echo "error: invalid version '$target' (expected major, minor, patch, or X.Y.Z)" >&2
+        exit 1
+      fi
+      echo "$target"
+      ;;
+    *)
+      echo "error: invalid version '$target' (expected major, minor, patch, or X.Y.Z)" >&2
+      exit 1
+      ;;
+  esac
+}
+
+VERSION="$(resolve_version "$TARGET")"
+echo "release version: $VERSION (current Cargo.toml: $(current_version), mode: $MODE)"
+[ "$DRY_RUN" -eq 1 ] && exit 0
 
 confirm() {
   [ "$YES" -eq 1 ] && return 0
