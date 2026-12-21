@@ -1,9 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.1.5
 
-- PrimeJPEG is now licensed under Apache 2.0 only. Releases up to 0.1.4 stay available under MIT
-  or Apache 2.0.
+- PrimeJPEG is now licensed under Apache 2.0 only, with a root `NOTICE` file and package metadata.
+  Releases up to 0.1.4 stay available under MIT or Apache 2.0.
+- `libopenjp2` now decodes straight into OpenJPEG component buffers using `Document::decode_view_planes`
+  and SIMD `i32` packing (AVX2, SSE4.1, NEON), removes redundant tile-damage checks and quadratic
+  tile scans, and streams regions/tile-parts lazily on seekable streams (up to 4.6x faster on
+  classic JPEG 2000 and 3.3x faster on HTJ2K at 8 threads, with lower median peak memory).
+- Added concurrent host-thread pool caching and fallback serialization so callers such as GDAL
+  workers do not contend when invoking `opj_codec_set_threads` concurrently.
 
 ## 0.1.4
 

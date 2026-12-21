@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "primejpeg"
-version = "0.1.4"
+version = "0.1.5"
 description = "The fastest open-source JPEG 2000 codec, with HTJ2K decoding"
 readme = "README.md"
 keywords = ["jpeg2000", "htj2k", "j2k", "jp2", "codec"]

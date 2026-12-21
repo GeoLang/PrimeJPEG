@@ -16,7 +16,7 @@ categories.workspace = true
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
-primejpeg = { path = "../primejpeg", version = "0.1.4" }
+primejpeg = { path = "../primejpeg", version = "0.1.5" }
 
 [target.'cfg(windows)'.dev-dependencies]
 cc = "1"

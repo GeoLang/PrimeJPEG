@@ -21,7 +21,7 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
-primejpeg = { path = "../primejpeg", version = "0.1.4" }
+primejpeg = { path = "../primejpeg", version = "0.1.5" }
 
 [lints]
 workspace = true

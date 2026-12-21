@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/primejpeg", "crates/primejpeg-cli", "crates/primejpeg-capi", "crates/primejpeg-openjp2", "crates/primejpeg-node", "crates/primejpeg-python", "crates/primejpeg-wasm"]
 
 [workspace.package]
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 license = "Apache-2.0"
 authors = ["Abdullah Alam <alam@bentopdf.com>"]
