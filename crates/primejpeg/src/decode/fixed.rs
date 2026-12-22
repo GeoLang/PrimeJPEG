@@ -2241,9 +2241,9 @@ mod tests {
             }
             let mut want = v.clone();
             for &(s, x, a, b) in &ops {
-                for c in 0..n {
-                    want[x][c] = one(s, want[x][c], want[a][c], want[b][c]);
-                }
+                want[x] = (0..n)
+                    .map(|c| one(s, want[x][c], want[a][c], want[b][c]))
+                    .collect();
             }
             let p = |r: usize, v: &mut Vec<Vec<i16>>| v[r].as_mut_ptr().cast::<Fix>();
             let raw: Vec<Op<Fix>> = ops

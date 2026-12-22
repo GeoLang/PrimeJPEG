@@ -1,6 +1,7 @@
 //! JP2 and JPX file format boxes (ISO/IEC 15444-1 Annex I, 15444-2 Annex M).
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::error::{Error, Result};
 use crate::reader::Reader;
@@ -280,32 +281,72 @@ pub struct Registration {
     pub offset: (u8, u8),
 }
 
+/// Codestreams on the registration grid of a layer (`creg`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Registrations {
+    /// Grid size (XS, YS).
+    pub grid: (u16, u16),
+    entries: Arc<[Registration]>,
+    /// First codestream index that a repetition of the layer moves.
+    moved_from: u16,
+    /// What it adds to that index and those after it.
+    moved_by: u16,
+}
+
+impl Registrations {
+    /// Codestreams `entries` on a grid of size `grid`.
+    pub fn new(grid: (u16, u16), entries: Vec<Registration>) -> Registrations {
+        Registrations {
+            grid,
+            entries: entries.into(),
+            moved_from: 0,
+            moved_by: 0,
+        }
+    }
+
+    /// Whether no codestream is registered.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The registered codestreams in file order.
+    pub fn iter(&self) -> impl Iterator<Item = Registration> + '_ {
+        self.entries.iter().map(|&entry| match entry.codestream {
+            c if c >= self.moved_from => Registration {
+                codestream: c + self.moved_by,
+                ..entry
+            },
+            _ => entry,
+        })
+    }
+}
+
 /// Per-codestream header boxes (`jpch`, or `jp2h` for the first).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CodestreamHeader {
     /// Image header.
     pub image: Option<ImageHeader>,
     /// Bits per component (`bpcc`).
-    pub depths: Vec<Depth>,
+    pub depths: Arc<[Depth]>,
     /// Palette.
-    pub palette: Option<Palette>,
+    pub palette: Option<Arc<Palette>>,
     /// Component mapping.
-    pub mapping: Option<Vec<Mapping>>,
+    pub mapping: Option<Arc<[Mapping]>>,
 }
 
 /// Compositing layer header (`jplh`, or `jp2h` for the first).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Layer {
     /// Colour specifications.
-    pub colours: Vec<Colour>,
+    pub colours: Arc<[Colour]>,
     /// Channel definitions.
-    pub channels: Option<Vec<ChannelDef>>,
+    pub channels: Option<Arc<[ChannelDef]>>,
     /// Opacity type.
     pub opacity: Option<Opacity>,
     /// Pixel formats by channel index (`pxfm`).
-    pub formats: Option<Vec<(u16, PixelFormat)>>,
-    /// Registration grid (XS, YS) and the codestreams placed on it.
-    pub registration: Option<((u16, u16), Vec<Registration>)>,
+    pub formats: Option<Arc<[(u16, PixelFormat)]>>,
+    /// Registration grid and the codestreams placed on it.
+    pub registration: Option<Registrations>,
     /// Capture resolution.
     pub capture: Option<Resolution>,
     /// Default display resolution.
@@ -316,7 +357,7 @@ impl Layer {
     /// Codestreams composed in this layer; `index` when there is no registration.
     pub fn codestreams(&self, index: usize) -> Vec<u16> {
         match &self.registration {
-            Some((_, r)) if !r.is_empty() => r.iter().map(|r| r.codestream).collect(),
+            Some(r) if !r.is_empty() => r.iter().map(|r| r.codestream).collect(),
             _ => vec![index as u16],
         }
     }
@@ -331,7 +372,7 @@ pub enum Stream {
     Fragments(Vec<Range<usize>>),
     /// Fragments of which some lie in other files: each a URL (`None` for this file), offset
     /// and length.
-    External(Vec<(Option<String>, u64, u64)>),
+    External(Vec<(Option<Arc<str>>, u64, u64)>),
 }
 
 /// Reader requirements box (`rreq`).
@@ -452,7 +493,7 @@ pub struct Jp2 {
     /// Image header of the first codestream.
     pub header: Option<ImageHeader>,
     /// Colour specifications of the JP2 header.
-    pub colours: Vec<Colour>,
+    pub colours: Arc<[Colour]>,
     /// Reader requirements.
     pub requirements: Option<Requirements>,
     /// Codestreams in file order.
@@ -714,7 +755,7 @@ fn resolution(data: &[u8], b: &JBox) -> Result<Resolution> {
     })
 }
 
-fn registration(data: &[u8], b: &JBox) -> Result<((u16, u16), Vec<Registration>)> {
+fn registration(data: &[u8], b: &JBox) -> Result<Registrations> {
     let mut r = Reader::new(&data[b.payload.clone()], "creg");
     let grid = (r.u16()?, r.u16()?);
     let mut out = Vec::new();
@@ -725,7 +766,7 @@ fn registration(data: &[u8], b: &JBox) -> Result<((u16, u16), Vec<Registration>)
             offset: (r.u8()?, r.u8()?),
         });
     }
-    Ok((grid, out))
+    Ok(Registrations::new(grid, out))
 }
 
 fn requirements(data: &[u8], b: &JBox) -> Result<Requirements> {
@@ -899,10 +940,10 @@ fn codestream_header(data: &[u8], h: &JBox, base: &CodestreamHeader) -> Result<C
             .collect();
     }
     if let Some(b) = h.find(b"pclr") {
-        out.palette = Some(palette(data, b)?);
+        out.palette = Some(palette(data, b)?.into());
     }
     if let Some(b) = h.find(b"cmap") {
-        out.mapping = Some(mapping(data, b)?);
+        out.mapping = Some(mapping(data, b)?.into());
     }
     Ok(out)
 }
@@ -917,13 +958,13 @@ fn layer(data: &[u8], h: &JBox, base: &Layer) -> Result<Layer> {
         .map(|b| colour(data, b))
         .collect::<Result<_>>()?;
     if !colours.is_empty() {
-        out.colours = colours;
+        out.colours = colours.into();
     }
     if let Some(b) = h.find(b"cdef") {
-        out.channels = Some(channels(data, b)?);
+        out.channels = Some(channels(data, b)?.into());
     }
     if let Some(b) = h.find(b"pxfm") {
-        out.formats = Some(formats(data, b)?);
+        out.formats = Some(formats(data, b)?.into());
     }
     if let Some(b) = h.find(b"opct") {
         out.opacity = match data[b.payload.clone()].first() {
@@ -945,7 +986,7 @@ fn layer(data: &[u8], h: &JBox, base: &Layer) -> Result<Layer> {
     Ok(out)
 }
 
-fn fragments(data: &[u8], ftbl: &JBox, urls: &[String]) -> Result<Stream> {
+fn fragments(data: &[u8], ftbl: &JBox, urls: &[Arc<str>]) -> Result<Stream> {
     let flst = ftbl
         .find(b"flst")
         .ok_or_else(|| Error::invalid("ftbl", "no flst box"))?;
@@ -961,7 +1002,7 @@ fn fragments(data: &[u8], ftbl: &JBox, urls: &[String]) -> Result<Stream> {
             (dr != 0).then(|| {
                 urls.get(dr as usize - 1)
                     .cloned()
-                    .unwrap_or_else(|| format!("data reference {dr}"))
+                    .unwrap_or_else(|| format!("data reference {dr}").into())
             }),
             off,
             len,
@@ -1015,17 +1056,17 @@ impl Jp2 {
         let base_cs = codestream_header(data, jp2h.unwrap_or(&empty), &Default::default())?;
         let base_layer = layer(data, jp2h.unwrap_or(&empty), &Default::default())?;
 
-        let urls: Vec<String> = boxes
+        let urls: Vec<Arc<str>> = boxes
             .iter()
             .filter(|b| &b.kind == b"dtbl")
             .flat_map(|d| d.children.iter().filter(|u| &u.kind == b"url "))
-            .map(|u| url(data, u))
+            .map(|u| url(data, u).into())
             .collect();
         // Top-level codestreams come first, then those of Multiple Codestream boxes in order.
         fn streams(
             data: &[u8],
             boxes: &[JBox],
-            urls: &[String],
+            urls: &[Arc<str>],
             out: &mut Vec<Stream>,
         ) -> Result<()> {
             for b in boxes {
@@ -1152,23 +1193,37 @@ fn extensions(
         if !sets.is_empty() {
             threads.push(sets);
         }
-        if (repeats * (jpch.len() + base.len())).saturating_add(headers.len() + layers.len())
+        if repeats
+            .saturating_mul(jpch.len() + base.len())
+            .saturating_add(headers.len() + layers.len())
             > MAX_REPEATED
         {
             return Err(bad("too many repeated layers"));
+        }
+        let (new_headers, new_layers) = (repeats * jpch.len(), repeats * base.len());
+        let bytes = (headers.len() + new_headers) * size_of::<CodestreamHeader>()
+            + (layers.len() + new_layers) * size_of::<Layer>();
+        crate::reserve_later(bytes as u64)?;
+        headers.reserve(new_headers);
+        layers.reserve(new_layers);
+        let moved_by = |r: usize| c_prev - c_top + r * jpch.len();
+        let highest = base
+            .iter()
+            .filter_map(|l| l.registration.as_ref())
+            .flat_map(|g| g.entries.iter())
+            .map(|e| e.codestream as usize)
+            .max();
+        let moves = repeats > 0 && highest.is_some_and(|c| c >= c_top);
+        if moves && highest.is_some_and(|c| c + moved_by(repeats - 1) > u16::MAX as usize) {
+            return Err(bad("codestream index past 65535"));
         }
         for r in 0..repeats {
             headers.extend(jpch.iter().cloned());
             for l in &base {
                 let mut l = l.clone();
-                if let Some((_, regs)) = &mut l.registration {
-                    for g in regs {
-                        let c = g.codestream as usize;
-                        if c >= c_top {
-                            g.codestream = u16::try_from(c_prev - c_top + r * jpch.len() + c)
-                                .map_err(|_| bad("codestream index past 65535"))?;
-                        }
-                    }
+                if let Some(g) = l.registration.as_mut().filter(|_| moves) {
+                    // No index moved here passes 65535, so neither number does.
+                    (g.moved_from, g.moved_by) = (c_top as u16, moved_by(r) as u16);
                 }
                 layers.push(l);
             }

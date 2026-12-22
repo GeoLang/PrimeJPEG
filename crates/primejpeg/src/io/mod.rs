@@ -663,10 +663,14 @@ pub fn metadata(doc: &Document, file: &[u8], space: &Space) -> Metadata {
     if let Some(l) = jp2.layers.first() {
         m.resolution = l.capture.or(l.display);
         if matches!(space, Space::Unconverted(_)) {
-            m.icc = l.colours.iter().chain(&jp2.colours).find_map(|c| match c {
-                Colour::Icc { profile, .. } => file.get(profile.clone()).map(<[u8]>::to_vec),
-                _ => None,
-            });
+            m.icc = l
+                .colours
+                .iter()
+                .chain(jp2.colours.iter())
+                .find_map(|c| match c {
+                    Colour::Icc { profile, .. } => file.get(profile.clone()).map(<[u8]>::to_vec),
+                    _ => None,
+                });
         }
     }
     for b in &jp2.metadata {

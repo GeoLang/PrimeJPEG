@@ -1,9 +1,17 @@
+#[path = "common/boxes.rs"]
+mod boxes;
+
+use boxes::{boxed, jpx, repeated};
 use primejpeg::decode::{Component, Image};
 use primejpeg::encode::{self, Options};
 use primejpeg::{Document, Error, io};
 
+/// One test at a time: the limit is the whole process's.
+static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn allocations_over_the_memory_limit_are_errors() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let image = Image {
         components: vec![Component {
             width: 64,
@@ -44,4 +52,72 @@ fn allocations_over_the_memory_limit_are_errors() {
     assert!(matches!(stripes(), Err(Error::Memory { .. })));
     primejpeg::set_memory_limit(u64::MAX);
     assert!(stripes().is_ok());
+}
+
+/// Whether `run` is refused under a limit of `bytes` and works without one.
+fn refused_over<T>(bytes: u64, run: impl Fn() -> primejpeg::Result<T>) -> bool {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    primejpeg::set_memory_limit(bytes);
+    let limited = run();
+    primejpeg::set_memory_limit(u64::MAX);
+    matches!(limited, Err(Error::Memory { .. })) && run().is_ok()
+}
+
+fn grey_codestream() -> Vec<u8> {
+    let image = Image {
+        components: vec![Component {
+            width: 256,
+            height: 256,
+            precision: 8,
+            signed: false,
+            data: vec![9; 1 << 16],
+        }],
+    };
+    encode::encode(&image, &Options::default()).unwrap()
+}
+
+#[test]
+fn repeated_headers_count_towards_the_memory_limit() {
+    for child in [b"jpch", b"jplh"] {
+        let mut rest = boxed(b"jp2c", &grey_codestream());
+        rest.extend(repeated(1 << 18, &boxed(child, &[])));
+        let file = jpx(&[], &rest);
+        assert!(refused_over(8 << 20, || Document::parse(&file)));
+    }
+}
+
+#[test]
+fn overlapping_fragments_count_towards_the_memory_limit() {
+    let codestream = grey_codestream();
+    let start = jpx(&[], &boxed(b"mdat", &[])).len() as u64;
+    let mut rest = boxed(b"mdat", &[codestream.clone(), vec![0; 1 << 16]].concat());
+    let mut list = 201u16.to_be_bytes().to_vec();
+    let whole = (start, codestream.len() as u32);
+    let padding = (start + codestream.len() as u64, 1 << 16);
+    for (offset, length) in std::iter::once(whole).chain([padding; 200]) {
+        list.extend(offset.to_be_bytes());
+        list.extend(length.to_be_bytes());
+        list.extend([0, 0]);
+    }
+    rest.extend(boxed(b"ftbl", &boxed(b"flst", &list)));
+    let file = jpx(&[], &rest);
+    assert!(refused_over(8 << 20, || Document::parse(&file)));
+}
+
+#[test]
+fn mapped_channels_count_towards_the_memory_limit() {
+    let header = boxed(b"cmap", &[0; 4 * 100]);
+    let file = jpx(&header, &boxed(b"jp2c", &grey_codestream()));
+    let doc = Document::parse(&file).unwrap();
+    assert!(refused_over(8 << 20, || doc.render(&file)));
+}
+
+#[test]
+fn registered_codestreams_count_towards_the_memory_limit() {
+    let mut registration = vec![0, 1, 0, 1];
+    registration.extend([0, 0, 1, 1, 0, 0].repeat(100));
+    let header = boxed(b"creg", &registration);
+    let file = jpx(&header, &boxed(b"jp2c", &grey_codestream()));
+    let doc = Document::parse(&file).unwrap();
+    assert!(refused_over(8 << 20, || doc.render(&file)));
 }

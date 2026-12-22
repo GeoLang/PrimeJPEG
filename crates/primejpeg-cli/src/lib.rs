@@ -3097,11 +3097,11 @@ fn describe(data: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
         }
         for (i, l) in jp2.layers.iter().enumerate() {
             println!("layer {i}: codestreams {:?}", l.codestreams(i));
-            for c in &l.colours {
+            for c in l.colours.iter() {
                 print_colour(c);
             }
             if let Some(defs) = &l.channels {
-                for d in defs {
+                for d in defs.iter() {
                     println!(
                         "  channel {}: {:?}, association {}",
                         d.channel, d.kind, d.association

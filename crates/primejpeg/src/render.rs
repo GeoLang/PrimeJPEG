@@ -505,9 +505,10 @@ fn map_channels(
                     palette_column: Some(i as u8),
                 })
                 .collect();
-            map.as_ref()
-                .unwrap_or(&default)
-                .iter()
+            let map = map.as_deref().unwrap_or(&default);
+            let samples = |m: &Mapping| comps.get(m.component as usize).map_or(0, |c| c.data.len());
+            crate::reserve_later(map.iter().map(|m| samples(m) as u64 * 4).sum())?;
+            map.iter()
                 .map(|m| {
                     let c = comps.get(m.component as usize).ok_or_else(|| {
                         Error::invalid("cmap", format!("no component {}", m.component))
@@ -940,7 +941,7 @@ fn quantize(v: impl Iterator<Item = f64>, precision: u8) -> Vec<i32> {
 
 /// Which channel is which colour, and which the opacity, from the channel definitions.
 fn channel_order(
-    defs: Option<&Vec<crate::jp2::ChannelDef>>,
+    defs: Option<&[crate::jp2::ChannelDef]>,
     opacity: Option<Opacity>,
     n: usize,
     count: usize,
@@ -1003,7 +1004,7 @@ fn assemble(
         .ok_or_else(|| Error::invalid("image", "no channels"))?;
     let (width, height) = (first.width, first.height);
     let (order, alpha) = channel_order(
-        layer.and_then(|l| l.channels.as_ref()),
+        layer.and_then(|l| l.channels.as_deref()),
         layer.and_then(|l| l.opacity),
         plan.colours(),
         chans.len(),
@@ -1200,6 +1201,9 @@ impl Document {
             let mut s = s.take();
             match &mut whole {
                 None => {
+                    let samples = |c: &Component| c.width as u64 * height as u64 * 4;
+                    let all = s.image.components.iter().chain(&s.extra);
+                    crate::reserve_later(all.map(samples).sum())?;
                     let more = (height - s.height) as usize;
                     for c in s.image.components.iter_mut().chain(&mut s.extra) {
                         c.data.reserve_exact(more * c.width as usize);
@@ -1303,6 +1307,7 @@ impl Document {
         };
         let layer = &jp2.layers[0];
         let streams = layer.codestreams(0);
+        let none = CodestreamHeader::default();
         let mut chans: Vec<Component> = Vec::new();
         for (k, &idx) in streams.iter().enumerate() {
             let idx = idx as usize;
@@ -1315,8 +1320,10 @@ impl Document {
                 cs.precise = self.codestream.precise;
                 decode(&cs, &bytes)?
             };
-            let header = jp2.codestream_headers.get(idx).cloned().unwrap_or_default();
-            let mapped = map_channels(comps, &header, self.codestream.true_zero)?;
+            let header = jp2.codestream_headers.get(idx).unwrap_or(&none);
+            let mapped = map_channels(comps, header, self.codestream.true_zero)?;
+            let samples = |c: &Component| c.data.len() as u64 * 4;
+            crate::reserve_later(chans.iter().chain(&mapped).map(samples).sum())?;
             if let (Some(a), Some(b)) = (chans.first(), mapped.first())
                 && (a.width, a.height) != (b.width, b.height)
             {

@@ -1,10 +1,14 @@
+#[path = "common/boxes.rs"]
+mod boxes;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use primejpeg::Document;
+use boxes::{boxed, jpx, repeated};
 use primejpeg::api::View;
 use primejpeg::decode::{Component, Image};
 use primejpeg::encode::{self, Options};
+use primejpeg::{Document, Jp2};
 
 struct Counted;
 
@@ -128,4 +132,136 @@ fn many_levels_of_a_hollow_picture_cost_no_memory() {
     assert_eq!(rows, 2_000);
     let got = TOP.load(Relaxed) - base;
     assert!(got < 16 << 20, "{got} bytes");
+}
+
+/// Fails if parsing the file `make` returns takes more than a small multiple of its size.
+fn parse_stays_near_file_size(make: impl FnOnce() -> Vec<u8>) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let file = make();
+    let base = LIVE.load(Relaxed);
+    TOP.store(base, Relaxed);
+    let parsed = Jp2::parse(&file).unwrap();
+    let got = TOP.load(Relaxed) - base;
+    drop(parsed);
+    let size = file.len();
+    assert!(got < 16 * size, "{got} bytes for a file of {size}");
+}
+
+const HEADERS: usize = 1000;
+
+/// A file of [`HEADERS`] codestreams that all take `header` from the JP2 header box.
+fn many_codestreams(header: &[u8]) -> Vec<u8> {
+    let mut rest = boxed(b"jp2c", &hollow(8, 8));
+    rest.extend(boxed(b"jp2c", &[]).repeat(HEADERS - 1));
+    jpx(header, &rest)
+}
+
+/// A file of [`HEADERS`] compositing layers that all take `header` from the JP2 header box.
+fn many_layers(header: &[u8]) -> Vec<u8> {
+    let mut rest = boxed(b"jp2c", &hollow(8, 8));
+    rest.extend(boxed(b"jplh", &[]).repeat(HEADERS));
+    jpx(header, &rest)
+}
+
+/// A palette box of 255 columns of 256 entries.
+fn wide_palette() -> Vec<u8> {
+    let mut body = vec![1, 0, 255];
+    body.extend([7; 255]);
+    body.extend([9; 255 * 256]);
+    boxed(b"pclr", &body)
+}
+
+/// A box of `kind` that counts its `entry`s first, with as many as it can have.
+fn full_box(kind: &[u8; 4], entry: &[u8]) -> Vec<u8> {
+    let mut body = u16::MAX.to_be_bytes().to_vec();
+    body.extend(entry.repeat(u16::MAX as usize));
+    boxed(kind, &body)
+}
+
+/// A registration box of 10,000 entries for codestream 0.
+fn long_registration() -> Vec<u8> {
+    let mut body = vec![0, 1, 0, 1];
+    body.extend([0, 0, 1, 1, 0, 0].repeat(10_000));
+    boxed(b"creg", &body)
+}
+
+#[test]
+fn codestreams_share_one_palette() {
+    parse_stays_near_file_size(|| many_codestreams(&wide_palette()));
+}
+
+#[test]
+fn codestreams_share_component_depths() {
+    parse_stays_near_file_size(|| many_codestreams(&boxed(b"bpcc", &[7; 1 << 16])));
+}
+
+#[test]
+fn codestreams_share_one_component_mapping() {
+    parse_stays_near_file_size(|| many_codestreams(&boxed(b"cmap", &[0; 1 << 16])));
+}
+
+#[test]
+fn codestream_header_boxes_share_one_palette() {
+    parse_stays_near_file_size(|| {
+        let mut rest = boxed(b"jp2c", &hollow(8, 8));
+        rest.extend(boxed(b"jpch", &[]).repeat(HEADERS));
+        jpx(&wide_palette(), &rest)
+    });
+}
+
+#[test]
+fn layers_share_colour_specifications() {
+    parse_stays_near_file_size(|| {
+        many_layers(&boxed(b"colr", &[1, 0, 0, 0, 0, 0, 16]).repeat(4096))
+    });
+}
+
+#[test]
+fn layers_share_channel_definitions() {
+    parse_stays_near_file_size(|| many_layers(&full_box(b"cdef", &[0; 6])));
+}
+
+#[test]
+fn layers_share_pixel_formats() {
+    parse_stays_near_file_size(|| many_layers(&full_box(b"pxfm", &[0; 4])));
+}
+
+#[test]
+fn layers_share_one_registration() {
+    parse_stays_near_file_size(|| many_layers(&long_registration()));
+}
+
+#[test]
+fn repeated_codestream_headers_share_one_palette() {
+    parse_stays_near_file_size(|| {
+        let mut rest = boxed(b"jp2c", &hollow(8, 8));
+        rest.extend(repeated(HEADERS as u32, &boxed(b"jpch", &wide_palette())));
+        jpx(&[], &rest)
+    });
+}
+
+#[test]
+fn repeated_layers_share_one_registration() {
+    parse_stays_near_file_size(|| {
+        let mut children = boxed(b"jpch", &[]);
+        children.extend(boxed(b"jplh", &long_registration()));
+        let mut rest = boxed(b"jp2c", &hollow(8, 8));
+        rest.extend(repeated(HEADERS as u32, &children));
+        jpx(&[], &rest)
+    });
+}
+
+#[test]
+fn fragments_share_the_url_they_link_to() {
+    parse_stays_near_file_size(|| {
+        let mut url = vec![0; 4];
+        url.extend([b'a'; 1 << 16]);
+        let mut links = vec![0, 1];
+        links.extend(boxed(b"url ", &url));
+        let mut list = (HEADERS as u16).to_be_bytes().to_vec();
+        list.extend([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1].repeat(HEADERS));
+        let mut rest = boxed(b"dtbl", &links);
+        rest.extend(boxed(b"ftbl", &boxed(b"flst", &list)));
+        jpx(&[], &rest)
+    });
 }

@@ -2818,9 +2818,9 @@ mod tests {
             let c = [DELTA, GAMMA, BETA, ALPHA].map(|c| -c as f32);
             let mut want = v.clone();
             for &(s, x, a, b) in &ops {
-                for i in 0..n {
-                    want[x][i] = (want[a][i] + want[b][i]).madd(c[s], want[x][i]);
-                }
+                want[x] = (0..n)
+                    .map(|i| (want[a][i] + want[b][i]).madd(c[s], want[x][i]))
+                    .collect();
             }
             let p = |r: usize, v: &mut Vec<Vec<f32>>| v[r].as_mut_ptr();
             let raw: Vec<Op<f32>> = ops

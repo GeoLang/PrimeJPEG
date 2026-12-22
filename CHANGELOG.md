@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- A small JP2 or JPX file can no longer make parsing take gigabytes: the palette, component
+  depths and mapping, colour specifications, channel definitions, pixel formats, registrations
+  and link URLs are shared between the codestreams and layers that use them, not copied for each.
+  `CodestreamHeader`, `Layer`, `Jp2::colours` and `Stream::External` hold them in `Arc`, and
+  `Layer::registration` is a `Registrations`.
+- `set_memory_limit` also covers the headers a Compositing Layer Extensions box repeats,
+  codestreams joined from fragments, and channels rendered through a component mapping or from
+  several codestreams.
+
 ## 0.1.5
 
 - PrimeJPEG is now licensed under Apache 2.0 only, with a root `NOTICE` file and package metadata.

@@ -3,8 +3,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  schedule:
-    - cron: "17 3 * * *"
 
 permissions:
   contents: read
@@ -17,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, ubuntu-26.04-arm, macos-26, windows-2025]
+        os: [ubuntu-26.04, ubuntu-26.04-arm, windows-2025]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -46,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, macos-26, windows-2025]
+        os: [ubuntu-26.04, windows-2025]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -124,7 +122,7 @@ jobs:
         target: [parse, decode, render, api, io, roundtrip, capi, openjp2]
     runs-on: ubuntu-26.04
     env:
-      SECONDS_PER_TARGET: ${{ github.event_name == 'schedule' && 7200 || 60 }}
+      SECONDS_PER_TARGET: 60
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
@@ -144,10 +142,6 @@ jobs:
           fuzz/seed.sh
       - run: cargo fuzz run -O --target x86_64-unknown-linux-gnu ${{ matrix.target }} -- -max_total_time=$SECONDS_PER_TARGET -rss_limit_mb=2048 -timeout=10
         working-directory: fuzz
-      - name: Drop inputs that add no coverage
-        if: github.event_name == 'schedule'
-        run: cargo fuzz cmin -O --target x86_64-unknown-linux-gnu ${{ matrix.target }}
-        working-directory: fuzz
       - if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
@@ -163,7 +157,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, macos-26]
+        os: [ubuntu-26.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

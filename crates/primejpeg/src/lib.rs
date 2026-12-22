@@ -563,14 +563,18 @@ fn linked_bytes(url: &str, off: u64, len: u64) -> Result<Vec<u8>> {
 pub(crate) fn stream_bytes<'a>(file: &'a [u8], jp2: &Jp2, index: usize) -> Result<Cow<'a, [u8]>> {
     match jp2.codestreams.get(index) {
         Some(Stream::Box(r)) => Ok(Cow::Borrowed(&file[r.clone()])),
-        Some(Stream::Fragments(parts)) => Ok(Cow::Owned(
-            parts
-                .iter()
-                .flat_map(|p| &file[p.clone()])
-                .copied()
-                .collect(),
-        )),
+        Some(Stream::Fragments(parts)) => {
+            // Fragments may overlap, so their sum is not bounded by the file.
+            let total = parts.iter().map(|p| p.len() as u64).sum();
+            reserve_later(total)?;
+            let mut out = Vec::with_capacity(total as usize);
+            for p in parts {
+                out.extend_from_slice(&file[p.clone()]);
+            }
+            Ok(Cow::Owned(out))
+        }
         Some(Stream::External(parts)) => {
+            reserve_later(parts.iter().map(|p| p.2).sum())?;
             let mut out = Vec::new();
             for (url, off, len) in parts {
                 match url {
@@ -624,13 +628,16 @@ impl Document {
         let own = file.layers[layer].codestreams(layer);
         file.layers.swap(0, layer);
         let first = &mut file.layers[0];
-        if first.registration.as_ref().is_none_or(|r| r.1.is_empty()) {
+        if first.registration.as_ref().is_none_or(|r| r.is_empty()) {
             let one = |&c: &u16| jp2::Registration {
                 codestream: c,
                 scale: (1, 1),
                 offset: (0, 0),
             };
-            first.registration = Some(((1, 1), own.iter().map(one).collect()));
+            first.registration = Some(jp2::Registrations::new(
+                (1, 1),
+                own.iter().map(one).collect(),
+            ));
         }
         Self::with_file(data, file, false)
     }
