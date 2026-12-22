@@ -22,6 +22,15 @@ impl<'a> Reader<'a> {
         }
     }
 
+    pub fn at(data: &'a [u8], base: usize, what: &'static str) -> Self {
+        Reader {
+            data,
+            pos: 0,
+            base,
+            what,
+        }
+    }
+
     pub fn offset(&self) -> usize {
         self.base + self.pos
     }

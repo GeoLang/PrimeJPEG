@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use primejpeg::Document;
+use primejpeg::api::{Region, View};
 use primejpeg::decode::{Component, Image};
 use primejpeg::encode::{self, Options};
 use primejpeg::io::{self, Metadata, Raster, Samples, Scale, Tag, WriteOptions};
@@ -1336,4 +1337,209 @@ fn authored_metadata_reads_back() {
             Meta::Xml("<a/>".into()),
         ]
     );
+}
+
+fn many_packet_tiles() -> Vec<u8> {
+    let image = Image {
+        components: vec![plane(1024, 1024, 8, 3, false)],
+    };
+    let opts = Options {
+        tile_size: Some((512, 512)),
+        precincts: vec![(4, 4)],
+        layers: (1..=16)
+            .map(|n| encode::Layer::Fraction(n as f64 / 16.0))
+            .collect(),
+        plt: true,
+        ..Options::default()
+    };
+    encode::encode(&image, &opts).unwrap()
+}
+
+fn parse_mapped(bytes: &[u8], name: &str) -> primejpeg::Codestream {
+    let path = dir().join(name);
+    std::fs::write(&path, bytes).unwrap();
+    let source = io::Source::open(&path).unwrap();
+    Document::parse(&source).unwrap().codestream
+}
+
+#[test]
+fn a_mapped_codestream_parses_as_its_bytes() {
+    let bytes = many_packet_tiles();
+    let cs = Document::parse(&bytes).unwrap().codestream;
+    let plt_bytes: usize = cs.tile_parts[0].plt.iter().map(|(_, r)| r.len()).sum();
+    assert!(
+        plt_bytes > 8192,
+        "tile-part header of {plt_bytes} PLT bytes"
+    );
+    assert_eq!(cs.tile_parts.len(), 4);
+    assert_eq!(parse_mapped(&bytes, "mapped.j2c"), cs);
+}
+
+#[test]
+fn a_damaged_mapped_codestream_parses_as_its_bytes() {
+    let mut bytes = many_packet_tiles();
+    let cs = Document::parse(&bytes).unwrap().codestream;
+    let second = cs.tile_parts[1].offset;
+    bytes[second + 2..second + 4].copy_from_slice(&[0, 7]);
+    let damaged = Document::parse(&bytes).unwrap().codestream;
+    assert!(!damaged.warnings.is_empty());
+    assert_eq!(parse_mapped(&bytes, "damaged.j2c"), damaged);
+}
+
+fn tile_zero_view() -> View {
+    View {
+        reduce: 0,
+        layers: None,
+        region: Some(Region {
+            x: 10,
+            y: 20,
+            width: 100,
+            height: 50,
+        }),
+    }
+}
+
+#[test]
+fn a_view_walks_only_the_tile_parts_it_needs() {
+    let bytes = many_packet_tiles();
+    let path = dir().join("walk.j2c");
+    std::fs::write(&path, &bytes).unwrap();
+    let source = io::Source::open(&path).unwrap();
+    let view = tile_zero_view();
+    let mut lazy = Document::parse_main_header(&source).unwrap();
+    lazy.walk_view(&source, &view).unwrap();
+    assert_eq!(lazy.codestream.tile_parts.len(), 1);
+    let eager = Document::parse(&bytes).unwrap();
+    assert_eq!(
+        lazy.decode_view(&source, &view).unwrap().components[0].data,
+        eager.decode_view(&bytes, &view).unwrap().components[0].data
+    );
+}
+
+#[test]
+fn a_view_past_the_walk_fails() {
+    let bytes = many_packet_tiles();
+    let lazy = Document::parse_main_header(&bytes).unwrap();
+    assert!(lazy.decode_view(&bytes, &tile_zero_view()).is_err());
+}
+
+#[test]
+fn a_view_of_a_huge_tile_grid_walks() {
+    let mut bytes = many_packet_tiles();
+    let (size, tile_size) = (8..16, 24..32);
+    bytes[size].copy_from_slice(&[i32::MAX.to_be_bytes(); 2].concat());
+    bytes[tile_size].copy_from_slice(&[1u32.to_be_bytes(); 2].concat());
+    let mut lazy = Document::parse_main_header(&bytes).unwrap();
+    lazy.walk_view(&bytes, &tile_zero_view()).unwrap();
+}
+
+fn region_views(width: u32, height: u32) -> Vec<View> {
+    let rects = [
+        (0, 0, width.div_ceil(3), height.div_ceil(3)),
+        (width / 4, height / 3, width / 2 + 1, height / 3 + 1),
+        (
+            width * 2 / 3,
+            height / 2,
+            width - width * 2 / 3,
+            height - height / 2,
+        ),
+    ];
+    let mut views = Vec::new();
+    for reduce in [0, 1] {
+        for (x, y, w, h) in rects {
+            if w > 0 && h > 0 {
+                views.push(View {
+                    reduce,
+                    layers: None,
+                    region: Some(Region {
+                        x,
+                        y,
+                        width: w,
+                        height: h,
+                    }),
+                });
+            }
+        }
+    }
+    views
+}
+
+fn fetched_views_match_bytes(bytes: &[u8], name: &str) {
+    let path = dir().join(name);
+    std::fs::write(&path, bytes).unwrap();
+    let source = io::Source::open(&path).unwrap();
+    let Ok(eager) = Document::parse(bytes) else {
+        return;
+    };
+    let s = &eager.codestream.siz;
+    for view in region_views(s.width - s.x0, s.height - s.y0) {
+        let expected = eager.decode_view(bytes, &view);
+        let mut lazy = Document::parse_main_header(&source).unwrap();
+        lazy.walk_view(&source, &view).unwrap();
+        let fetched = lazy.decode_view(&source, &view);
+        match (expected, fetched) {
+            (Ok(a), Ok(b)) => {
+                for (c, (a, b)) in a.components.iter().zip(&b.components).enumerate() {
+                    assert!(a.data == b.data, "{name} {view:?} component {c}");
+                }
+            }
+            (Err(_), Err(_)) => {}
+            (a, b) => panic!(
+                "{name} {view:?}: bytes {:?}, fetched {:?}",
+                a.is_ok(),
+                b.is_ok()
+            ),
+        }
+    }
+}
+
+#[test]
+fn fetched_region_decodes_match_decodes_from_bytes() {
+    fetched_views_match_bytes(&many_packet_tiles(), "fetch_plt.j2c");
+    let image = Image {
+        components: vec![plane(1024, 768, 8, 5, false)],
+    };
+    let no_plt = Options {
+        tile_size: Some((256, 256)),
+        layers: vec![encode::Layer::Fraction(0.5), encode::Layer::Fraction(1.0)],
+        ..Options::default()
+    };
+    fetched_views_match_bytes(
+        &encode::encode(&image, &no_plt).unwrap(),
+        "fetch_no_plt.j2c",
+    );
+    let parts = Options {
+        tile_size: Some((256, 256)),
+        plt: true,
+        tile_parts: Some(encode::TilePartSplit::Resolution),
+        ..Options::default()
+    };
+    fetched_views_match_bytes(&encode::encode(&image, &parts).unwrap(), "fetch_parts.j2c");
+    let conformance = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance");
+    let mut files = 0;
+    for entry in walk(&conformance) {
+        let name = entry.file_name().unwrap().to_string_lossy().to_string();
+        let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        if !matches!(ext.as_str(), "j2k" | "j2c" | "jp2" | "jph" | "jhc") {
+            continue;
+        }
+        fetched_views_match_bytes(&std::fs::read(&entry).unwrap(), &format!("fetch_{name}"));
+        files += 1;
+    }
+    assert!(
+        files > 0,
+        "no conformance files; run scripts/fetch-conformance.sh"
+    );
+}
+
+fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        match path.is_dir() {
+            true => out.extend(walk(&path)),
+            false => out.push(path),
+        }
+    }
+    out
 }

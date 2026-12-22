@@ -1,7 +1,7 @@
 //! Flat decode and encode calls shared by the C, Node, Python and WebAssembly bindings.
 
 use crate::codestream::{BlockStyle, Codestream, Progression, Siz};
-use crate::decode::geom::{Rect, ceil_shift, image_rect, tile_owned};
+use crate::decode::geom::{Rect, ceil_shift, image_rect, tile_owned, tiles_over};
 use crate::decode::{Component, Image, image, t2};
 use crate::encode::{self, Layer, Options};
 use crate::error::{Error, Result};
@@ -329,6 +329,17 @@ impl Document {
         let w = self.window(view.region)?;
         let at = |v: u32, d: u32| ceil_shift(v.div_ceil(d), view.reduce.min(31));
         Ok((at(w.x1, dx) - at(w.x0, dx), at(w.y1, dy) - at(w.y0, dy)))
+    }
+
+    /// Finds the tile-parts `view` needs, after [`Document::parse_main_header`].
+    pub fn walk_view(&mut self, file: &[u8], view: &View) -> Result<()> {
+        let area = self.window(view.region)?;
+        let tiles = tiles_over(&self.codestream.siz, area);
+        let data = match &self.assembled {
+            Some(v) => v.as_slice(),
+            None => &file[self.codestream_offset..],
+        };
+        self.codestream.walk_through(data, &tiles)
     }
 
     /// Decodes only the code-blocks and layers `view` needs.

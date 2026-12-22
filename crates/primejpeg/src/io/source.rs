@@ -125,6 +125,139 @@ fn chunks(
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn mapped_file(part: &[u8]) -> Option<(File, u64)> {
+    if LIVE.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+    let maps = MAPS.read().unwrap_or_else(|e| e.into_inner());
+    let m = maps.iter().find(|m| {
+        let (w, p) = (m.map.as_ptr_range(), part.as_ptr_range());
+        w.start <= p.start && p.end <= w.end
+    })?;
+    let file = m.file.try_clone().ok()?;
+    Some((
+        file,
+        (part.as_ptr() as usize - m.map.as_ptr() as usize) as u64,
+    ))
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn mapped_file(_part: &[u8]) -> Option<(File, u64)> {
+    None
+}
+
+pub(crate) fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::FileExt::read_exact_at(file, buf, offset)
+    }
+    #[cfg(windows)]
+    {
+        let mut done = 0;
+        while done < buf.len() {
+            let n = std::os::windows::fs::FileExt::seek_read(
+                file,
+                &mut buf[done..],
+                offset + done as u64,
+            )?;
+            if n == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            done += n;
+        }
+        Ok(())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (file, buf, offset);
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+const RUN_GAP: usize = 64 << 10;
+
+#[cfg(not(target_family = "wasm"))]
+const RUN_PIECE: usize = 1 << 20;
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) struct Fetch {
+    file: File,
+    base: u64,
+    buffer: memmap2::MmapMut,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Fetch {
+    pub(crate) fn over(data: &[u8]) -> std::io::Result<Option<Fetch>> {
+        let Some((file, base)) = mapped_file(data) else {
+            return Ok(None);
+        };
+        // linux and windows use no memory for anonymous pages that are never written
+        let buffer = memmap2::MmapMut::map_anon(data.len())?;
+        Ok(Some(Fetch { file, base, buffer }))
+    }
+
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.buffer
+    }
+
+    pub(crate) fn fill(&mut self, spans: Vec<Range<usize>>) -> std::io::Result<()> {
+        use rayon::prelude::*;
+        let len = self.buffer.len();
+        let mut spans: Vec<Range<usize>> = spans
+            .into_iter()
+            .map(|s| s.start.min(len)..s.end.min(len))
+            .filter(|s| !s.is_empty())
+            .collect();
+        spans.sort_by_key(|s| s.start);
+        let mut runs: Vec<Range<usize>> = Vec::new();
+        for span in spans {
+            match runs.last_mut() {
+                Some(run) if span.start <= run.end + RUN_GAP => run.end = run.end.max(span.end),
+                _ => runs.push(span),
+            }
+        }
+        let mut pieces: Vec<(usize, &mut [u8])> = Vec::new();
+        let mut rest: &mut [u8] = &mut self.buffer[..];
+        let mut at = 0;
+        for run in runs {
+            let mut start = run.start;
+            while start < run.end {
+                let end = (start + RUN_PIECE).min(run.end);
+                let (_, tail) = std::mem::take(&mut rest).split_at_mut(start - at);
+                let (piece, tail) = tail.split_at_mut(end - start);
+                pieces.push((start, piece));
+                rest = tail;
+                (at, start) = (end, end);
+            }
+        }
+        let (file, base) = (&self.file, self.base);
+        pieces
+            .into_par_iter()
+            .try_for_each(|(start, piece)| read_exact_at(file, piece, base + start as u64))
+    }
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) enum Fetch {}
+
+#[cfg(target_family = "wasm")]
+impl Fetch {
+    pub(crate) fn over(_data: &[u8]) -> std::io::Result<Option<Fetch>> {
+        Ok(None)
+    }
+
+    pub(crate) fn bytes(&self) -> &[u8] {
+        match *self {}
+    }
+
+    pub(crate) fn fill(&mut self, _spans: Vec<Range<usize>>) -> std::io::Result<()> {
+        match *self {}
+    }
+}
+
 /// Counts a read to come of each of the parts `spans` of `file`, where `file` lies in a
 /// mapped [`Source`]: [`release`] then drops from memory what no read is left for.
 #[cfg_attr(target_family = "wasm", allow(unused_variables))]

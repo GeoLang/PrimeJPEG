@@ -596,15 +596,22 @@ pub(crate) fn stream_bytes<'a>(file: &'a [u8], jp2: &Jp2, index: usize) -> Resul
     }
 }
 
+type ParseCodestream = fn(&[u8], bool) -> Result<Codestream>;
+
 impl Document {
     /// Parses a raw codestream, or a JP2/JPX file and its first codestream; decoding skips damage.
     pub fn parse(data: &[u8]) -> Result<Document> {
-        Self::parse_with(data, false)
+        Self::parse_with(data, false, Codestream::parse_with)
+    }
+
+    /// Parses the main header only; [`Document::walk_view`] then finds the tile-parts of a view.
+    pub fn parse_main_header(data: &[u8]) -> Result<Document> {
+        Self::parse_with(data, false, Codestream::parse_main_header)
     }
 
     /// Parses a file for decoding that fails on any damage.
     pub fn parse_strict(data: &[u8]) -> Result<Document> {
-        Self::parse_with(data, true)
+        Self::parse_with(data, true, Codestream::parse_with)
     }
 
     /// Parses a JPX file for its compositing layer `layer`, which the document then renders
@@ -639,7 +646,7 @@ impl Document {
                 own.iter().map(one).collect(),
             ));
         }
-        Self::with_file(data, file, false)
+        Self::with_file(data, file, false, Codestream::parse_with)
     }
 
     /// Codestream `index` of a JP2-family file, as a raw codestream: its components without
@@ -667,23 +674,32 @@ impl Document {
         })
     }
 
-    fn parse_with(data: &[u8], strict: bool) -> Result<Document> {
+    fn parse_with(
+        data: &[u8],
+        strict: bool,
+        parse_codestream: ParseCodestream,
+    ) -> Result<Document> {
         if jp2::is_jp2(data) {
-            return Self::with_file(data, Jp2::parse(data)?, strict);
+            return Self::with_file(data, Jp2::parse(data)?, strict, parse_codestream);
         }
         Ok(Document {
             jp2: None,
-            codestream: Codestream::parse_with(data, strict)?,
+            codestream: parse_codestream(data, strict)?,
             codestream_offset: 0,
             assembled: None,
         })
     }
 
-    fn with_file(data: &[u8], file: Jp2, strict: bool) -> Result<Document> {
+    fn with_file(
+        data: &[u8],
+        file: Jp2,
+        strict: bool,
+        parse_codestream: ParseCodestream,
+    ) -> Result<Document> {
         {
             let index = file.layers[0].codestreams(0)[0] as usize;
             let bytes = stream_bytes(data, &file, index)?;
-            let codestream = Codestream::parse_with(&bytes, strict)?;
+            let codestream = parse_codestream(&bytes, strict)?;
             let (codestream_offset, assembled) = match (bytes, &file.codestreams[index]) {
                 (Cow::Borrowed(_), Stream::Box(r)) => (r.start, None),
                 (b, _) => (0, Some(b.into_owned())),

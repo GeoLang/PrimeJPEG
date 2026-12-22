@@ -7,7 +7,11 @@ pub mod part2;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use std::fs::File;
+use std::time::{Duration, Instant};
+
 use crate::error::{Error, Result};
+use crate::io::source;
 use crate::reader::Reader;
 pub use params::*;
 pub use part2::Part2;
@@ -108,6 +112,7 @@ pub struct Codestream {
     pub warnings: Vec<Error>,
     by_tile: Vec<Vec<u32>>,
     indexed: usize,
+    walk: SotWalk,
 }
 
 struct Segment<'a> {
@@ -226,6 +231,101 @@ fn next_sot(data: &[u8], from: usize) -> Option<usize> {
         .map(|p| from + p)
 }
 
+// hercules: 12 byte reads take 0.4 to 1 us from the page cache and about 90 us from nvme
+const SLOW_READ: Duration = Duration::from_micros(20);
+
+// japan: one cached 12 byte ReadFile in a thousand takes over 20 us, never two in a row
+const SLOW_READS_BEFORE_WINDOWS: u32 = 3;
+
+// windows made TCI cold regions (43 KB tile-parts) 2.5x faster and 650 KB tile-parts slower
+const WINDOW_BYTES: usize = 256 << 10;
+
+const FIRST_READ_BYTES: usize = 4096;
+
+#[derive(Debug, Clone, Copy, Default)]
+struct ReadCounts {
+    consecutive_slow_reads: u32,
+    parts: usize,
+    part_bytes: usize,
+}
+
+#[derive(Debug, Clone)]
+struct SotWalk {
+    next_sot: usize,
+    finished: bool,
+    ends_with_eoc: bool,
+    damaged_tiles: Vec<u16>,
+    counts: ReadCounts,
+}
+
+impl PartialEq for SotWalk {
+    fn eq(&self, other: &Self) -> bool {
+        // disk read times differ between two parses of the same file
+        let SotWalk {
+            next_sot,
+            finished,
+            ends_with_eoc,
+            damaged_tiles,
+            counts: _,
+        } = self;
+        *next_sot == other.next_sot
+            && *finished == other.finished
+            && *ends_with_eoc == other.ends_with_eoc
+            && *damaged_tiles == other.damaged_tiles
+    }
+}
+
+struct HeaderReads<'d> {
+    data: &'d [u8],
+    file: Option<(File, u64)>,
+    held: Vec<u8>,
+    held_start: usize,
+    counts: ReadCounts,
+}
+
+impl<'d> HeaderReads<'d> {
+    fn new(data: &'d [u8], counts: ReadCounts) -> Self {
+        HeaderReads {
+            data,
+            // linux reads megabytes around each page fault in a cold mapped file
+            file: source::mapped_file(data),
+            held: Vec::new(),
+            held_start: 0,
+            counts,
+        }
+    }
+
+    fn bytes(&mut self, start: usize, len: usize) -> Result<&[u8]> {
+        let len = len.min(self.data.len().saturating_sub(start));
+        let Some((file, base)) = &self.file else {
+            return Ok(&self.data[start..start + len]);
+        };
+        let held = start >= self.held_start && start + len <= self.held_start + self.held.len();
+        if !held {
+            let counts = &self.counts;
+            let short_parts =
+                counts.parts > 0 && counts.part_bytes / counts.parts < WINDOW_BYTES / 2;
+            let window_len = WINDOW_BYTES.min(self.data.len() - start);
+            let slow = counts.consecutive_slow_reads >= SLOW_READS_BEFORE_WINDOWS;
+            let window = short_parts && slow && len <= window_len;
+            self.held.resize(if window { window_len } else { len }, 0);
+            let started = Instant::now();
+            source::read_exact_at(file, &mut self.held, base + start as u64)?;
+            self.held_start = start;
+            if !window {
+                let slow_read = started.elapsed() > SLOW_READ;
+                self.counts.consecutive_slow_reads = if slow_read {
+                    self.counts.consecutive_slow_reads + 1
+                } else {
+                    0
+                };
+            }
+        }
+        let from = start - self.held_start;
+        Ok(&self.held[from..from + len])
+    }
+}
+
 impl Codestream {
     /// Parses the main header and locates every tile-part, skipping damaged ones into `warnings`.
     pub fn parse(data: &[u8]) -> Result<Codestream> {
@@ -238,6 +338,12 @@ impl Codestream {
     }
 
     pub(crate) fn parse_with(data: &[u8], strict: bool) -> Result<Codestream> {
+        let mut cs = Self::parse_main_header(data, strict)?;
+        cs.walk_all(data)?;
+        Ok(cs)
+    }
+
+    pub(crate) fn parse_main_header(data: &[u8], strict: bool) -> Result<Codestream> {
         let mut r = Reader::new(data, "codestream");
         let first = r.u16()?;
         if first != markers::SOC {
@@ -275,6 +381,13 @@ impl Codestream {
             warnings: Vec::new(),
             by_tile: Vec::new(),
             indexed: 0,
+            walk: SotWalk {
+                next_sot: 0,
+                finished: false,
+                ends_with_eoc: false,
+                damaged_tiles: Vec::new(),
+                counts: ReadCounts::default(),
+            },
         };
 
         loop {
@@ -336,17 +449,68 @@ impl Codestream {
             return Err(Error::invalid("main header", "QCD is missing"));
         }
 
-        let tile_count = cs.siz.tile_count();
-        let mut lost = Vec::new();
-        while !r.is_empty() {
-            let offset = r.offset();
-            let mut next = r.clone();
-            let part = match r.peek_u16() {
+        let mut reads = HeaderReads::new(data, ReadCounts::default());
+        cs.walk.ends_with_eoc = data.len() >= 2 && reads.bytes(data.len() - 2, 2)? == [0xFF, 0xD9];
+        cs.walk.next_sot = r.offset();
+        Ok(cs)
+    }
+
+    pub(crate) fn walk_all(&mut self, data: &[u8]) -> Result<()> {
+        self.walk_until(data, |_| false)
+    }
+
+    pub(crate) fn walk_through(&mut self, data: &[u8], tiles: &[u32]) -> Result<()> {
+        let mut missing = tiles.iter().filter(|&&t| !self.tile_walked(t)).count();
+        if missing == 0 {
+            return Ok(());
+        }
+        self.walk_until(data, |cs| {
+            let part = cs
+                .tile_parts
+                .last()
+                .expect("called after a tile-part is added");
+            let walked = cs.by_tile[part.tile as usize].len();
+            if walked == part.parts as usize && tiles.binary_search(&(part.tile as u32)).is_ok() {
+                missing -= 1;
+            }
+            missing == 0
+        })
+    }
+
+    pub(crate) fn tile_walked(&self, tile: u32) -> bool {
+        if self.walk.finished {
+            return true;
+        }
+        let Some(parts) = self.by_tile.get(tile as usize) else {
+            return false;
+        };
+        parts.last().is_some_and(|&i| {
+            let expected = self.tile_parts[i as usize].parts as usize;
+            expected != 0 && parts.len() >= expected
+        })
+    }
+
+    fn walk_until(&mut self, data: &[u8], mut done: impl FnMut(&Codestream) -> bool) -> Result<()> {
+        if self.walk.finished {
+            return Ok(());
+        }
+        let tile_count = self.siz.tile_count();
+        let ends_with_eoc = self.walk.ends_with_eoc;
+        let mut reads = HeaderReads::new(data, self.walk.counts);
+        let mut offset = self.walk.next_sot;
+        while offset < data.len() {
+            let head = reads.bytes(offset, FIRST_READ_BYTES)?;
+            let marker = head.get(..2).map(|m| u16::from_be_bytes([m[0], m[1]]));
+            let tile = head.get(4..6).map(|t| u16::from_be_bytes([t[0], t[1]]));
+            let part = match marker {
                 Some(markers::EOC) => {
-                    cs.has_eoc = true;
+                    self.has_eoc = true;
+                    offset = data.len();
                     break;
                 }
-                Some(markers::SOT) => cs.read_tile_part(&mut next, data.len(), tile_count),
+                Some(markers::SOT) => {
+                    self.tile_part_at(&mut reads, offset, ends_with_eoc, tile_count)
+                }
                 Some(found) => Err(Error::BadMarker {
                     expected: "SOT or EOC",
                     found,
@@ -358,48 +522,60 @@ impl Codestream {
                 }),
             };
             match part {
-                Ok(part) if lost.contains(&part.tile) => {
-                    cs.warnings.push(Error::invalid(
+                Ok(part) if self.walk.damaged_tiles.contains(&part.tile) => {
+                    self.warnings.push(Error::invalid(
                         "tile-part",
                         format!("{} of tile {} follows a damaged one", part.part, part.tile),
                     ));
-                    r = next;
+                    offset = part.data.end;
                 }
                 Ok(part) => {
-                    cs.tile_parts.push(part);
-                    r = next;
+                    reads.counts.parts += 1;
+                    reads.counts.part_bytes += part.data.end - offset;
+                    offset = part.data.end;
+                    self.push_part(part);
+                    if done(self) {
+                        break;
+                    }
                 }
-                Err(e) if strict => return Err(e),
+                Err(e) if self.strict => return Err(e),
                 Err(e) => {
-                    cs.warnings.push(e);
-                    if r.peek_u16() == Some(markers::SOT) {
-                        lost.extend(
-                            data.get(offset + 4..offset + 6)
-                                .map(|t| u16::from_be_bytes([t[0], t[1]])),
-                        );
+                    self.warnings.push(e);
+                    if marker == Some(markers::SOT) {
+                        self.walk.damaged_tiles.extend(tile);
                     }
                     let Some(sot) = next_sot(data, offset + 2) else {
+                        offset = data.len();
                         break;
                     };
-                    r = Reader::new(data, "codestream");
-                    r.bytes(sot)?;
+                    offset = sot;
                 }
             }
         }
-        if cs.tile_parts.is_empty() {
+        self.walk.next_sot = offset;
+        self.walk.counts = reads.counts;
+        if offset < data.len() {
+            return Ok(());
+        }
+        self.walk.finished = true;
+        if self.tile_parts.is_empty() {
             let none = Error::invalid("codestream", "no tile-parts");
-            if strict {
+            if self.strict {
                 return Err(none);
             }
-            cs.warnings.push(none);
+            self.warnings.push(none);
         }
-        let tiles = cs.tile_parts.iter().map(|p| p.tile as usize + 1).max();
-        cs.by_tile = vec![Vec::new(); tiles.unwrap_or(0)];
-        for (i, p) in cs.tile_parts.iter().enumerate() {
-            cs.by_tile[p.tile as usize].push(i as u32);
+        Ok(())
+    }
+
+    fn push_part(&mut self, part: TilePart) {
+        let tile = part.tile as usize;
+        if self.by_tile.len() <= tile {
+            self.by_tile.resize(tile + 1, Vec::new());
         }
-        cs.indexed = cs.tile_parts.len();
-        Ok(cs)
+        self.by_tile[tile].push(self.tile_parts.len() as u32);
+        self.tile_parts.push(part);
+        self.indexed = self.tile_parts.len();
     }
 
     /// Positions in `tile_parts` of the tile-parts of `tile`, in codestream order.
@@ -422,9 +598,10 @@ impl Codestream {
     }
 
     fn read_tile_part(
-        &mut self,
+        &self,
         r: &mut Reader,
         total: usize,
+        ends_with_eoc: bool,
         tile_count: u64,
     ) -> Result<TilePart> {
         let offset = r.offset();
@@ -488,15 +665,10 @@ impl Codestream {
         }
         let start = r.offset();
         let end = if psot == 0 {
-            let mut end = total;
-            if total >= 2
-                && total - 2 >= start
-                && let Some(eoc) = r.clone().rest().get(total - 2 - start..)
-                && eoc == [0xFF, 0xD9]
-            {
-                end = total - 2;
+            match ends_with_eoc && total - 2 >= start {
+                true => total - 2,
+                false => total,
             }
-            end
         } else {
             offset
                 .checked_add(psot)
@@ -508,7 +680,29 @@ impl Codestream {
                     )
                 })?
         };
-        if end > total {
+        tp.data = start..end;
+        Ok(tp)
+    }
+
+    fn tile_part_at(
+        &mut self,
+        reads: &mut HeaderReads,
+        offset: usize,
+        ends_with_eoc: bool,
+        tile_count: u64,
+    ) -> Result<TilePart> {
+        let total = reads.data.len();
+        let mut len = FIRST_READ_BYTES;
+        let mut tp = loop {
+            let bytes = reads.bytes(offset, len)?;
+            let short = offset + bytes.len() < total;
+            let mut r = Reader::at(bytes, offset, "codestream");
+            match self.read_tile_part(&mut r, total, ends_with_eoc, tile_count) {
+                Err(Error::Truncated { .. }) if short => len *= 2,
+                result => break result?,
+            }
+        };
+        if tp.data.end > total {
             let cut = Error::Truncated {
                 what: "tile-part data",
                 offset: total,
@@ -517,10 +711,8 @@ impl Codestream {
                 return Err(cut);
             }
             self.warnings.push(cut);
+            tp.data.end = total;
         }
-        let end = end.min(total);
-        r.bytes(end - start)?;
-        tp.data = start..end;
         Ok(tp)
     }
 
@@ -558,5 +750,65 @@ impl Codestream {
         seen.sort_unstable();
         seen.dedup();
         seen.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::io::Source;
+
+    #[test]
+    fn equality_ignores_read_times() {
+        let image = crate::decode::Image {
+            components: vec![crate::decode::Component {
+                width: 8,
+                height: 8,
+                precision: 8,
+                signed: false,
+                data: vec![0; 64],
+            }],
+        };
+        let bytes = crate::encode::encode(&image, &crate::encode::Options::default()).unwrap();
+        let cs = Codestream::parse(&bytes).unwrap();
+        let mut slow = cs.clone();
+        slow.walk.counts.consecutive_slow_reads += 1;
+        assert_eq!(slow, cs);
+        slow.walk.next_sot += 1;
+        assert_ne!(slow, cs);
+    }
+
+    #[test]
+    fn header_reads_from_windows_match_the_mapped_bytes() {
+        let bytes: Vec<u8> = (0..3 * WINDOW_BYTES + 100)
+            .map(|i| (i * 31 % 251) as u8)
+            .collect();
+        let path = std::env::temp_dir().join(format!("primejpeg-windows-{}", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let source = Source::open(&path).unwrap();
+        let counts = ReadCounts {
+            consecutive_slow_reads: SLOW_READS_BEFORE_WINDOWS,
+            parts: 1,
+            part_bytes: 1,
+        };
+        let mut reads = HeaderReads::new(&source, counts);
+        assert!(reads.file.is_some());
+        let ends = [WINDOW_BYTES - 6, WINDOW_BYTES + 100, 3 * WINDOW_BYTES + 90];
+        for (start, len) in [
+            (10, 12),
+            (5000, 4096),
+            (ends[0], 12),
+            (ends[1], 4096),
+            (ends[2], 4096),
+        ] {
+            let end = (start + len).min(bytes.len());
+            assert_eq!(
+                reads.bytes(start, len).unwrap(),
+                &bytes[start..end],
+                "{start}+{len}"
+            );
+        }
+        drop(source);
+        std::fs::remove_file(&path).unwrap();
     }
 }

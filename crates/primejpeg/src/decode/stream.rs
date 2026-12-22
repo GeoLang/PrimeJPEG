@@ -367,6 +367,36 @@ struct Side {
 
 pub(super) type Sink<'a> = &'a mut (dyn FnMut(&mut Out) -> Result<()> + Send);
 
+fn fetch_region(
+    cs: &Codestream,
+    data: &[u8],
+    reduce: u32,
+    bands: &[Rect],
+    needed: &[(u32, u32)],
+) -> Result<Option<source::Fetch>> {
+    let Some(mut fetch) = source::Fetch::over(data)? else {
+        return Ok(None);
+    };
+    let main_header = 0..cs.tile_parts.first().map_or(data.len(), |p| p.offset);
+    let tile_part_headers = needed
+        .iter()
+        .flat_map(|&(_, t)| cs.parts(t).map(|p| p.offset..p.data.start));
+    fetch.fill(
+        std::iter::once(main_header)
+            .chain(tile_part_headers)
+            .collect(),
+    )?;
+    let spans = needed
+        .par_iter()
+        .map(|&(q, t)| {
+            let band = bands[q as usize];
+            t2::wanted_spans(cs, fetch.bytes(), t, &|tile| wanted(cs, tile, reduce, band))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    fetch.fill(spans.into_iter().flatten().collect())?;
+    Ok(Some(fetch))
+}
+
 pub(super) fn stream(
     cs: &Codestream,
     data: &[u8],
@@ -409,6 +439,15 @@ fn stream_with(
 ) -> Result<Vec<Error>> {
     let siz = &cs.siz;
     limit(&output_specs(cs, reduce, area))?;
+    if let Some(tile) = geom::tiles_over(siz, area)
+        .into_iter()
+        .find(|&t| !cs.tile_walked(t))
+    {
+        return Err(Error::invalid(
+            "tile",
+            format!("tile {tile} lies past the tile-parts walked so far"),
+        ));
+    }
     let across = siz.tiles_across();
     let mut out = Out::new(big);
     let mut warnings = Vec::new();
@@ -455,6 +494,12 @@ fn stream_with(
             })
             .collect()
     };
+    let needed: Vec<(u32, u32)> = rows.iter().flat_map(|g| tiles(g)).collect();
+    let fetched = match area != geom::image_rect(siz) {
+        true => fetch_region(cs, data, reduce, &bands, &needed)?,
+        false => None,
+    };
+    let data = fetched.as_ref().map_or(data, source::Fetch::bytes);
     let read = |(q, t): (u32, u32)| {
         let band = bands[q as usize];
         let owned = geom::tile_owned(siz, t).intersect(&band);
@@ -472,7 +517,8 @@ fn stream_with(
     let threads = rayon::current_num_threads();
     let count: usize = rows.iter().map(|g| tiles(g).len()).sum();
     let comps = siz.components.len() as u64;
-    let px = siz.tile_width as u64 * siz.tile_height as u64;
+    let reduced = |v: u32| geom::ceil_shift(v, reduce) as u64;
+    let px = reduced(siz.tile_width) * reduced(siz.tile_height);
     let whole = siz.tile_height < SHORT;
     let fits = match whole {
         true => threads as u64 * px * comps * WHOLE <= TILES,
@@ -490,10 +536,10 @@ fn stream_with(
         (_, None) => 4,
         (false, Some(_)) => 1 + deep as u64,
     };
-    let lanes = if planes.is_some() {
-        0
-    } else {
-        open * siz.tile_height as u64 * area.width() as u64 * comps * held
+    let row_bytes = reduced(siz.tile_height) * reduced(area.width()) * comps * held;
+    let open = match planes {
+        Some(_) => open,
+        None => open.min(LANES / row_bytes.max(1)),
     };
     // Tiles too small to share out are worth a thread each as soon as there are two of them;
     // larger ones only when there are enough to keep every thread in tiles.
@@ -501,7 +547,7 @@ fn stream_with(
     // Overlapping tiles share a column and a row, which only one of them writes: they are
     // decoded each over the part it owns.
     let overlap = siz.overlap.is_some();
-    if !lone && enough && fits && lanes <= LANES && !overlap {
+    if !lone && enough && fits && open >= 2 && !overlap {
         let rows: Vec<Row> = (0..siz.tiles_down())
             .filter(|&q| !bands[q as usize].is_empty())
             .map(|q| Row {
@@ -510,7 +556,18 @@ fn stream_with(
                 left: AtomicUsize::new(0),
             })
             .collect();
-        return by_tiles(cs, data, reduce, big, planes, sink, &rows, whole, slim);
+        return by_tiles(
+            cs,
+            data,
+            reduce,
+            big,
+            planes,
+            sink,
+            &rows,
+            open as usize,
+            whole,
+            slim,
+        );
     }
     let mut next: Vec<(Rect, Result<Tile>)> = Vec::new();
     for (n, g) in rows.iter().enumerate() {
@@ -745,11 +802,11 @@ fn by_tiles(
     planes: Option<Planes<'_>>,
     sink: Sink,
     rows: &[Row],
+    open: usize,
     whole: bool,
     slim: bool,
 ) -> Result<Vec<Error>> {
-    let threads = rayon::current_num_threads();
-    let open = (threads.div_ceil(cs.siz.tiles_across() as usize) + 1).min(rows.len());
+    let open = open.min(rows.len());
     let job = Tiles {
         cs,
         data,

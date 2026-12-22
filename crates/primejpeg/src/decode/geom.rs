@@ -75,6 +75,14 @@ pub fn tile_owned(siz: &Siz, tile: u32) -> Rect {
     tile_span(siz, tile, false)
 }
 
+pub(crate) fn tiles_over(siz: &Siz, area: Rect) -> Vec<u32> {
+    // SOT stores the tile index in 16 bits
+    let codable = siz.tile_count().min(1 << 16) as u32;
+    (0..codable)
+        .filter(|&t| !tile_owned(siz, t).intersect(&area).is_empty())
+        .collect()
+}
+
 fn tile_span(siz: &Siz, tile: u32, shared: bool) -> Rect {
     let (p, q) = (tile % siz.tiles_across(), tile / siz.tiles_across());
     let (right, down) = match siz.overlap {

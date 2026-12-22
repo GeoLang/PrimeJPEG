@@ -12,7 +12,7 @@ use super::carve::Carver;
 use super::geom::{self, Level, Rect, Resolution};
 use super::tagtree::{Node, TagTree};
 use crate::codestream::{
-    BlockStyle, Codestream, ComponentCoding, HeaderParams, Progression, TilePart, markers,
+    BlockStyle, Cod, Codestream, ComponentCoding, HeaderParams, Progression, TilePart, markers,
 };
 use crate::error::{Error, Result};
 use crate::io::source;
@@ -732,21 +732,76 @@ pub fn packet_lengths(
 /// the tile is read a part at a time.
 type Piece<'a> = (usize, &'a [u8], Option<Range<usize>>);
 
-fn read_tile_spans(
+pub(crate) fn wanted_spans(
     cs: &Codestream,
     data: &[u8],
     tile_index: u32,
-    mut spans: Option<&mut Vec<(PacketSpan, Lengths)>>,
-    need: Option<Need>,
-    joined: bool,
-) -> Result<Tile> {
+    need: Need,
+) -> Result<Vec<Range<usize>>> {
+    let parts: Vec<_> = cs.parts(tile_index).collect();
+    let whole: Vec<Range<usize>> = parts.iter().map(|p| p.data.clone()).collect();
+    if !cs.ppm.is_empty() || parts.iter().any(|p| !p.ppt.is_empty()) {
+        return Ok(whole);
+    }
+    let tile = tile_shell(cs, tile_index, &parts)?;
+    let Some(wanted) = need(&tile) else {
+        return Ok(whole);
+    };
+    let Some(lens) = plt_lengths(cs, data, &parts) else {
+        return Ok(whole);
+    };
+    let total: usize = whole.iter().map(Range::len).sum();
+    let layers = tile_cod(cs, &parts)
+        .layers
+        .min(total.min(u16::MAX as usize) as u16);
+    let packets = tile_packets(cs, &tile, &parts, layers, data.len());
+    let mut spans = Vec::new();
+    let mut pos = 0;
+    for (k, id) in packets.iter().enumerate() {
+        let Some(&len) = lens.get(k) else {
+            spans.extend(file_spans(&whole, pos..total));
+            break;
+        };
+        let want = wanted[id.c]
+            .get(id.r as usize)
+            .and_then(|r| r.get(id.p as usize));
+        if want != Some(&false) {
+            spans.extend(file_spans(&whole, pos..pos + len));
+        }
+        pos += len;
+        if pos >= total {
+            break;
+        }
+    }
+    Ok(spans)
+}
+
+fn file_spans(parts: &[Range<usize>], packet_bytes: Range<usize>) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut base = 0;
+    for part in parts {
+        let from = packet_bytes.start.max(base);
+        let to = packet_bytes.end.min(base + part.len());
+        if from < to {
+            out.push(part.start + from - base..part.start + to - base);
+        }
+        base += part.len();
+    }
+    out
+}
+
+fn tile_cod<'a>(cs: &'a Codestream, parts: &[&'a TilePart]) -> &'a Cod {
+    parts
+        .iter()
+        .find_map(|p| p.header.cod.as_ref())
+        .or(cs.main.cod.as_ref())
+        .expect("COD checked during parse")
+}
+
+fn tile_shell(cs: &Codestream, tile_index: u32, parts: &[&TilePart]) -> Result<Tile> {
     let siz = &cs.siz;
     let rect = geom::tile_rect(siz, tile_index);
-    let parts: Vec<_> = cs.parts(tile_index).collect();
-    let tile_cod = parts.iter().find_map(|p| p.header.cod.as_ref());
-    let cod = tile_cod
-        .or(cs.main.cod.as_ref())
-        .expect("COD checked during parse");
+    let cod = tile_cod(cs, parts);
     let mut components = Vec::with_capacity(siz.components.len());
     for (c, comp) in siz.components.iter().enumerate() {
         let (coding, levels) = tile_coding(cs, tile_index, c as u16)?;
@@ -795,7 +850,7 @@ fn read_tile_spans(
             precincts,
         });
     }
-    let mut tile = Tile {
+    Ok(Tile {
         index: tile_index,
         rect,
         components,
@@ -804,7 +859,62 @@ fn read_tile_spans(
         bytes_used: 0,
         bytes_total: 0,
         warnings: Vec::new(),
+    })
+}
+
+fn tile_packets(
+    cs: &Codestream,
+    tile: &Tile,
+    parts: &[&TilePart],
+    layers: u16,
+    limit: usize,
+) -> Vec<PacketId> {
+    let cod = tile_cod(cs, parts);
+    let poc: Vec<_> = {
+        let tile_poc: Vec<_> = parts.iter().flat_map(|p| p.header.poc.iter()).collect();
+        if !tile_poc.is_empty() {
+            tile_poc
+        } else {
+            cs.main.poc.iter().collect()
+        }
     };
+    let max_r = tile
+        .components
+        .iter()
+        .map(|c| c.coding.levels as u32 + 1)
+        .max()
+        .unwrap_or(1);
+    let entries: Vec<_> = if poc.is_empty() {
+        vec![(cod.progression, 0, max_r, 0, tile.components.len(), layers)]
+    } else {
+        poc.iter()
+            .map(|e| {
+                (
+                    e.progression,
+                    e.resolution_start as u32,
+                    e.resolution_end as u32,
+                    e.component_start as usize,
+                    e.component_end as usize,
+                    e.layer_end.min(layers),
+                )
+            })
+            .collect()
+    };
+    // A packet takes a byte at least: of the tile's data, of headers packed apart, or of a
+    // length in a PLT.
+    order(tile, &entries, limit)
+}
+
+fn read_tile_spans(
+    cs: &Codestream,
+    data: &[u8],
+    tile_index: u32,
+    mut spans: Option<&mut Vec<(PacketSpan, Lengths)>>,
+    need: Option<Need>,
+    joined: bool,
+) -> Result<Tile> {
+    let parts: Vec<_> = cs.parts(tile_index).collect();
+    let mut tile = tile_shell(cs, tile_index, &parts)?;
 
     // A tile in parts that a decode reads where it lies is read a part at a time, each
     // holding whole packets, rather than joined in a copy as large as the tile; a packet
@@ -862,41 +972,10 @@ fn read_tile_spans(
         headers = Some(ppm_headers(cs, data, tile_index)?);
     }
 
-    let poc: Vec<_> = {
-        let tile_poc: Vec<_> = parts.iter().flat_map(|p| p.header.poc.iter()).collect();
-        if !tile_poc.is_empty() {
-            tile_poc
-        } else {
-            cs.main.poc.iter().collect()
-        }
-    };
-    let max_r = tile
-        .components
-        .iter()
-        .map(|c| c.coding.levels as u32 + 1)
-        .max()
-        .unwrap_or(1);
+    let cod = tile_cod(cs, &parts);
     let available = total + headers.as_ref().map_or(0, Vec::len);
     let layers = cod.layers.min(available.min(u16::MAX as usize) as u16);
-    let entries: Vec<_> = if poc.is_empty() {
-        vec![(cod.progression, 0, max_r, 0, tile.components.len(), layers)]
-    } else {
-        poc.iter()
-            .map(|e| {
-                (
-                    e.progression,
-                    e.resolution_start as u32,
-                    e.resolution_end as u32,
-                    e.component_start as usize,
-                    e.component_end as usize,
-                    e.layer_end.min(layers),
-                )
-            })
-            .collect()
-    };
-    // A packet takes a byte at least: of the tile's data, of headers packed apart, or of a
-    // length in a PLT.
-    let packets = order(&tile, &entries, data.len());
+    let packets = tile_packets(cs, &tile, &parts, layers, data.len());
     // A decode that needs every packet is told so by no list at all.
     let lazy = need.is_some();
     let wanted = need.and_then(|need| need(&tile));
