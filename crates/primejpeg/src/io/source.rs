@@ -84,12 +84,16 @@ impl Map {
             };
         }
         #[cfg(all(unix, not(target_vendor = "apple")))]
-        // SAFETY: the mapping is shared and read-only, so pages dropped from it come back
-        // from the file with the same bytes.
-        let _ = unsafe {
-            self.map
-                .unchecked_advise_range(memmap2::UncheckedAdvice::DontNeed, from, len)
-        };
+        // Linux 7.0 and 7.1 give other memory's bytes after one call that covers 2 MiB of dropped pages.
+        for at in (from..from + len).step_by(CHUNK) {
+            let bytes = CHUNK.min(from + len - at);
+            // SAFETY: the mapping is shared and read-only, so pages dropped from it come back
+            // from the file with the same bytes.
+            let _ = unsafe {
+                self.map
+                    .unchecked_advise_range(memmap2::UncheckedAdvice::DontNeed, at, bytes)
+            };
+        }
         #[cfg(not(unix))]
         let _ = from;
     }
@@ -317,6 +321,37 @@ mod tests {
         discard(&own, 0..own.len());
         assert_eq!(own, data);
         drop(s);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bytes_dropped_again_all_at_once_read_the_same() {
+        const THREADS: usize = 4;
+        let path = std::env::temp_dir().join(format!("pj-source-again-{}", std::process::id()));
+        let data: Vec<u8> = (0..5 * CHUNK + 77).map(|i| (i % 241 + 1) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+        let source = Source::open(&path).unwrap();
+        for round in 0..2000 {
+            std::thread::scope(|scope| {
+                for thread in 0..THREADS {
+                    let (source, data) = (&source, &data);
+                    scope.spawn(move || {
+                        for at in (thread * 4096..data.len()).step_by(THREADS * 4096) {
+                            let bytes = at..(at + 4096).min(data.len());
+                            let same = source[bytes.clone()] == data[bytes];
+                            assert!(same, "round {round}, byte {at}");
+                        }
+                        std::hint::black_box(vec![0xA5u8; 4 * CHUNK]);
+                    });
+                }
+            });
+            for at in (0..data.len()).step_by(CHUNK) {
+                discard(&source, at..data.len().min(at + CHUNK));
+            }
+            discard(&source, 0..data.len());
+        }
+        drop(source);
         std::fs::remove_file(&path).unwrap();
     }
 }

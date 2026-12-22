@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 2026-12-22: Decoding from an `io::Source` on Linux 7.0 and 7.1 no longer gives zeros or wrong
+  pixels now and then. Those kernels can free a page table still in use when 2 MiB of a mapping
+  or more is dropped in one call, so a `Source` now drops 1 MiB at a time. Linux 7.1.9 fixes it.
 - A small JP2 or JPX file can no longer make parsing take gigabytes: the palette, component
   depths and mapping, colour specifications, channel definitions, pixel formats, registrations
   and link URLs are shared between the codestreams and layers that use them, not copied for each.
