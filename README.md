@@ -4,7 +4,7 @@
 
 <h1 align="center">PrimeJPEG</h1>
 
-> GeoLang's copy of [PrimeJPEG](https://github.com/alam00000/PrimeJPEG) 0.1.5, with the changes listed under Unreleased in the [changelog](CHANGELOG.md). It is a git dependency of the GeoLang repos and is not published to crates.io.
+> GeoLang's copy of [PrimeJPEG](https://github.com/alam00000/PrimeJPEG) 0.1.5, with the changes listed under Unreleased in the [changelog](CHANGELOG.md). The changes are on the `geolang` branch, and `main` is upstream's main. It is a git dependency of the GeoLang repos and is not published to crates.io.
 
 <p align="center">PrimeJPEG is made by the BentoPDF team and is one of its product offerings.</p>
 
