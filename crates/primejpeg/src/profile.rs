@@ -1,5 +1,3 @@
-//! Codestream profiles (Rsiz): cinema, broadcast and IMF constraints.
-
 use crate::Document;
 use crate::codestream::{
     Codestream, ComponentCoding, HeaderParams, PocEntry, Progression, markers,
@@ -10,81 +8,49 @@ use crate::decode::t2::packet_spans;
 use crate::encode::{self, Layer, Options, TilePartSplit};
 use crate::error::{Error, Result};
 
-/// Profile family signalled in Rsiz.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Family {
-    /// Profile 0.
     Profile0,
-    /// Profile 1.
     Profile1,
-    /// 2K digital cinema.
     Cinema2k,
-    /// 4K digital cinema.
     Cinema4k,
-    /// Scalable 2K digital cinema.
     Scalable2k,
-    /// Scalable 4K digital cinema.
     Scalable4k,
-    /// Long-term storage cinema.
     LongTerm,
-    /// Broadcast contribution, single tile.
     BroadcastSingle,
-    /// Broadcast contribution, multi-tile.
     BroadcastMulti,
-    /// Broadcast contribution, multi-tile reversible.
     BroadcastReversible,
-    /// IMF 2K.
     Imf2k,
-    /// IMF 4K.
     Imf4k,
-    /// IMF 8K.
     Imf8k,
-    /// IMF 2K reversible.
     Imf2kReversible,
-    /// IMF 4K reversible.
     Imf4kReversible,
-    /// IMF 8K reversible.
     Imf8kReversible,
 }
 
 use Family::*;
 
-/// A profile with its levels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Profile {
-    /// Family.
     pub family: Family,
-    /// Main level for broadcast and IMF.
     pub mainlevel: u8,
-    /// Sub-level for IMF.
     pub sublevel: u8,
-    /// HTJ2K variant.
     pub ht: bool,
-    /// Frame rate for sample and bit rate limits.
     pub fps: Option<f64>,
 }
 
-/// A broken profile rule.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Violation {
-    /// Clause or table of the rule.
     pub rule: &'static str,
-    /// What breaks it.
     pub detail: String,
-    /// Ratio of the actual size to the byte limit, for size rules.
     pub excess: Option<f64>,
 }
 
-/// Result of a profile check.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report {
-    /// Rsiz of the codestream.
     pub rsiz: u16,
-    /// Profile checked against.
     pub profile: Option<Profile>,
-    /// Rules broken.
     pub violations: Vec<Violation>,
-    /// Observations that do not break a rule.
     pub notes: Vec<String>,
 }
 
@@ -152,7 +118,6 @@ impl Family {
 }
 
 impl Profile {
-    /// A profile of `family` with default levels and no frame rate.
     pub fn new(family: Family) -> Profile {
         Profile {
             family,
@@ -163,7 +128,6 @@ impl Profile {
         }
     }
 
-    /// Rsiz value of this profile.
     pub fn rsiz(&self) -> u16 {
         let ml = self.mainlevel as u16 & 0xF;
         let sl = (self.sublevel as u16 & 0xF) << 4;
@@ -188,7 +152,6 @@ impl Profile {
         if self.ht { base | 0x4000 } else { base }
     }
 
-    /// Profile signalled by `rsiz`; `None` for Part 2 or no profile.
     pub fn from_rsiz(rsiz: u16) -> Option<Profile> {
         if rsiz & 0x8000 != 0 {
             return None;
@@ -231,7 +194,6 @@ impl Profile {
         })
     }
 
-    /// Parses a name such as `cinema2k`, `broadcast-single@3` or `imf4k-ht@6.2`.
     pub fn parse(name: &str) -> Result<Profile> {
         let bad = || {
             Error::invalid(
@@ -288,7 +250,6 @@ impl Profile {
         Ok(p)
     }
 
-    /// Name in the form accepted by [`Profile::parse`].
     pub fn name(&self) -> String {
         let base = NAMES
             .iter()
@@ -346,7 +307,6 @@ impl Profile {
         }
     }
 
-    /// Byte limit of one frame, when the profile or its rate limits give one.
     pub fn frame_bytes(&self) -> Option<f64> {
         if let Some((total, _, layer0)) = self.caps() {
             return Some(layer0.map_or(total, |_| total));
@@ -355,7 +315,6 @@ impl Profile {
         Some((mbits? * 1e6 / (self.fps? * 8.0)).floor())
     }
 
-    /// Sets the encoder options the profile requires for `image`.
     pub fn apply(&self, o: &mut Options, image: &Image) {
         let f = self.family;
         o.rsiz = self.rsiz();
@@ -472,7 +431,6 @@ impl Profile {
         self.finish(o);
     }
 
-    /// Completes `o` after layer and rate settings: Rsiz, HT mode, precincts and progression.
     pub fn finish(&self, o: &mut Options) {
         let f = self.family;
         o.rsiz = self.rsiz();
@@ -595,13 +553,11 @@ fn tile_codings(cs: &Codestream) -> Vec<(u32, usize, ComponentCoding)> {
     out
 }
 
-/// Checks the first codestream of a raw codestream or JP2 file; `wanted` defaults to the Rsiz profile.
 pub fn check(file: &[u8], wanted: Option<Profile>) -> Result<Report> {
     let doc = Document::parse_strict(file)?;
     check_codestream_parsed(&doc.codestream, doc.codestream_bytes(file), wanted)
 }
 
-/// Checks a raw codestream; `wanted` defaults to the Rsiz profile.
 pub fn check_codestream(data: &[u8], wanted: Option<Profile>) -> Result<Report> {
     let cs = Codestream::parse_strict(data)?;
     check_codestream_parsed(&cs, data, wanted)
@@ -1385,7 +1341,6 @@ pub(crate) fn guard(codestream: &[u8], rsiz: u16) -> Result<()> {
     }
 }
 
-/// Encodes and re-rates until the codestream meets `profile`, or fails if it cannot.
 pub fn encode(image: &Image, opts: &Options, profile: &Profile) -> Result<Vec<u8>> {
     let (msamples, mbits) = profile.rate_limits();
     if (msamples.is_some() || mbits.is_some()) && profile.fps.is_none() {
@@ -1448,45 +1403,26 @@ pub fn encode(image: &Image, opts: &Options, profile: &Profile) -> Result<Vec<u8
     ))
 }
 
-/// A profile of one's own: limits read from text, one `key = value` a line, `#` starting a comment.
-/// Keys: `max_bytes`, `max_bits_per_pixel`, `levels` (N or MIN-MAX), `block` (WxH, the largest
-/// allowed), `ht`, `reversible` (yes or no), `tiles` (none or WxH), `order`, `layers` (N or
-/// MIN-MAX), `components`, `max_bits` (sample precision), `precincts` (yes for explicit ones, no
-/// for none), and `sop`, `eph`, `tlm`, `plt` (yes to require, no to forbid).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Rules {
-    /// Codestream bytes at most.
     pub max_bytes: Option<u64>,
-    /// Codestream bits per pixel of the reference grid at most.
     pub max_bits_per_pixel: Option<f64>,
-    /// Decomposition levels allowed.
     pub levels: Option<(u8, u8)>,
-    /// Largest code-block width and height.
     pub block: Option<(u32, u32)>,
-    /// HT block coding required or forbidden.
     pub ht: Option<bool>,
-    /// The reversible wavelet required or forbidden.
     pub reversible: Option<bool>,
-    /// Tiles: `Some(None)` for a single tile, else their size.
     pub tiles: Option<Option<(u32, u32)>>,
-    /// Progression order.
     pub order: Option<Progression>,
-    /// Quality layers allowed.
     pub layers: Option<(u16, u16)>,
-    /// Number of components.
     pub components: Option<usize>,
-    /// Largest sample precision.
     pub max_bits: Option<u8>,
-    /// Explicit precincts required or forbidden.
     pub precincts: Option<bool>,
-    /// SOP, EPH, TLM and PLT markers required or forbidden.
     pub markers: [Option<bool>; 4],
 }
 
 const MARKERS: [&str; 4] = ["sop", "eph", "tlm", "plt"];
 
 impl Rules {
-    /// Reads rules; an unknown key or a bad value is an error naming its line.
     pub fn parse(text: &str) -> Result<Rules> {
         let mut r = Rules::default();
         for (n, line) in text.lines().enumerate() {
@@ -1545,8 +1481,6 @@ impl Rules {
         Ok(r)
     }
 
-    /// Encode options that meet the rules where an option can: levels, block size, HT,
-    /// reversibility, tiles, order and markers.
     pub fn options(&self) -> Vec<String> {
         let mut out = Vec::new();
         if let Some((_, hi)) = self.levels {
@@ -1583,7 +1517,6 @@ impl Rules {
         out
     }
 
-    /// What in the first codestream of `file` breaks the rules.
     pub fn check(&self, file: &[u8]) -> Result<Vec<Violation>> {
         let doc = Document::parse_strict(file)?;
         let cs = &doc.codestream;

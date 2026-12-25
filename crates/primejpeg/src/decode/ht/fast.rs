@@ -1,14 +1,3 @@
-//! Cleanup decoding of HT code-blocks on AVX2 with BMI2, on Arm by the kernels in `arm`, and
-//! in WebAssembly and on Intel processors without AVX2 by those in `plain`.
-//!
-//! Two code-blocks are decoded at a time. Their context codewords are read a quad pair of
-//! each in turn, so the two dependency chains (a codeword's length places the next) overlap;
-//! each block keeps its own place, and one that ends a row or the block moves on without
-//! the other. A quad row at a time, the walk leaves table entries and raw prefix bits in a
-//! small fixed row, and the sample kernel turns that row into two rows of 16-bit samples:
-//! residuals and exponent bounds in vectors, then one bit deposit per four or eight samples.
-//! Runs of quads with no context and no MEL event are stepped over whole.
-
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
 use std::cell::RefCell;
@@ -35,14 +24,8 @@ pub(super) use plain::available;
 #[cfg(target_arch = "wasm32")]
 use plain::{bump, contexts, row_begin, samples};
 
-/// Quads in the widest row taken; wider code-blocks go the general way.
 const QM: usize = 512;
 
-/// A context codeword table with the MEL event in its index: bits 0..7 the stream, 7..11
-/// the context, 11 the event. An entry has the codeword's length in bits 0..3, bit 6 set
-/// when a residual follows, the next quad's share of its context in 7..11, bit 14 set when
-/// the event was used, bit 15 when more than one sample is significant, bit 16 when any is,
-/// rho in 20..24, e1 in 24..28 and ek in 28..32.
 const fn fold(src: &[u32; 2048]) -> [u32; 4096] {
     let mut out = [0u32; 4096];
     let mut i = 0;
@@ -67,11 +50,6 @@ const fn fold(src: &[u32; 2048]) -> [u32; 4096] {
 
 static FOLD: [[u32; 4096]; 2] = [fold(&TABLES[0]), fold(&TABLES[1])];
 
-/// Residual prefixes of a quad pair by six stream bits, bit 6 set when the first quad has a
-/// residual and bit 7 when the second has; entries from 256 serve a first-row pair whose
-/// MEL event was 0. Byte 0 of an entry is the stream bits used. Its low half describes the
-/// first quad's residual and its high half the second's: byte 1 the shift to the suffix,
-/// byte 2 the suffix mask, byte 3 the value before the suffix.
 static PREFIX: [u64; 5 * 64] = {
     const fn prefix(b: usize) -> (usize, usize) {
         match b & 7 {
@@ -110,31 +88,20 @@ static PREFIX: [u64; 5 * 64] = {
     t
 };
 
-/// A quad row of one block between the walk and the sample kernel.
 #[repr(C, align(64))]
 struct Row {
-    /// Context from the row above, per quad, placed for the table index.
     ctx: [u32; QM + 8],
-    /// Read as the entry left of the row's first quad; stays zero.
     lead: [u32; 8],
-    /// Table entry per quad; zero where a run was stepped over.
     rec: [u32; QM + 8],
     raw_lead: u64,
-    /// The VLC window at each pair's residual prefixes.
     raw: [u64; QM / 2 + 1],
-    /// The prefix table entry of each pair.
     up: [u64; QM / 2 + 1],
-    /// Next VLC bytes to refill from.
     vlc: *const u8,
-    /// The pair the interleaved walk stops at.
     end: usize,
-    /// Quads with no context from above, 64 to a word.
     bare: [u64; QM / 64],
-    /// MEL events of runs stepped over since the events were last loaded.
     skipped: usize,
 }
 
-/// Everything the interleaved walk reads or writes, in reach of one base register.
 #[repr(C, align(64))]
 struct Core {
     table: [u32; 4096],
@@ -154,16 +121,12 @@ const END: usize = offset_of!(Row, end);
 const BARE: usize = offset_of!(Row, bare);
 const SKIPPED: usize = offset_of!(Row, skipped);
 
-/// Where a block's walk is in its row: the quad pair, the VLC window with its count of
-/// valid bits, and MEL events with the next one at bit 11.
 #[derive(Clone, Copy, Default)]
 struct Cursor {
     j: usize,
     w: u64,
     n: u64,
     ev: u64,
-    /// The context bits the pair before leaves the next quad: its second entry's, held here
-    /// so that a step need not wait for the entry to come back from memory.
     left: u32,
 }
 
@@ -171,10 +134,8 @@ struct Cursor {
 struct Shape {
     w: usize,
     h: usize,
-    /// Quads across, the last possibly half outside.
     qw: usize,
     qh: usize,
-    /// Quads across rounded up to pairs, and to eights.
     qs: usize,
     q8: usize,
 }
@@ -192,52 +153,38 @@ impl Shape {
         }
     }
 
-    /// Samples from one output row to the next.
     fn stride(&self) -> usize {
         2 * self.q8
     }
 }
 
-/// A block being decoded.
 struct Lane {
     index: usize,
     shape: Shape,
-    /// The plane a sample word's half step sits above: the cleanup's, or one below it
-    /// where the words are [`Decoded::Words`]' `half` ones.
     p0: u32,
     half: bool,
     refines: bool,
-    /// Quad row, and the pairs of it whose MEL events are loaded.
     r: usize,
     from: usize,
     to: usize,
     mel: Mel,
-    /// MEL events used so far.
     at: usize,
     cur: Cursor,
     ms_end: usize,
     ms_at: usize,
     fits: bool,
-    /// Which of the slot's `edges` holds the row above.
     flip: usize,
 }
 
-/// Buffers of a lane that outlive its blocks.
 #[derive(Default)]
 struct Slot {
-    /// The cleanup segment from the MEL stream on.
     tail: Vec<u8>,
     vlc: Vec<u8>,
     ms: Vec<u8>,
     events: Vec<u8>,
     out: Vec<u16>,
-    /// Rho of every quad, a quad row after another, for blocks with refinement passes.
     rho: Vec<u8>,
-    /// Refinement scratch: per stripe and 16 columns, a word with a bit per sample down
-    /// its column and then across.
     sig: Vec<u64>,
-    /// Bottom samples of a quad row, `v | 1` where significant, a quad's two in one word:
-    /// the row above and the row being made.
     edges: [Vec<u32>; 2],
 }
 
@@ -248,9 +195,6 @@ const BYTES: u8 = 1;
 #[cfg(target_arch = "x86_64")]
 const WORDS: u8 = 2;
 
-/// Row scratch of the sample kernel, per quad: deposit masks, bit counts, implied top bits,
-/// significance, and the fields deposited. Groups of eight quads are `EMPTY`, or hold
-/// samples as `BYTES` (a pair of quads to an entry) or `WORDS`.
 #[repr(C, align(32))]
 struct Scratch {
     mask: [u64; QM + 8],
@@ -306,7 +250,6 @@ impl State {
 
 walk!("avx2,bmi1,bmi2,lzcnt,popcnt", "avx2,bmi1,bmi2,lzcnt");
 
-/// The walk over the helpers that need neither AVX2 nor bit deposit.
 #[cfg(target_arch = "x86_64")]
 pub(super) mod soft {
     use super::deal::{dep, events_used, group};
@@ -316,15 +259,12 @@ pub(super) mod soft {
     walk!("sse2", "sse2");
 }
 
-/// Whether [`soft`] decodes here: on an Intel processor that is not given the wider kernels.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn soft_runs() -> bool {
     crate::decode::simd::narrow()
 }
 
 #[cfg(target_arch = "x86_64")]
-/// Whether this CPU runs the kernels here, and at a speed that pays: bit deposit is
-/// microcoded before Zen 3.
 pub(super) fn available() -> bool {
     static YES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *YES.get_or_init(|| {
@@ -349,7 +289,6 @@ fn slow_deposit() -> bool {
 }
 
 #[cfg(target_arch = "x86_64")]
-/// [`super::signed`] over whole vectors; returns the samples done.
 #[inline]
 #[target_feature(enable = "avx2")]
 pub(super) fn signed(
@@ -381,13 +320,8 @@ pub(super) fn signed(
     16 * dst.len().min(src.len())
 }
 
-/// Every fourth bit: one row of a word of sample bits.
 const ROW: u64 = 0x1111_1111_1111_1111;
 
-/// SigProp of a group of four columns: of the samples that are `open`, the members are next
-/// to significant ones, as `ext` has them or as they turn significant before them in the
-/// group; each member takes a bit of `stream` and the signs of those that turn significant
-/// follow. Returns those that turn significant, their signs and the bits taken.
 #[cfg(target_arch = "x86_64")]
 #[inline]
 #[target_feature(enable = "bmi2")]
@@ -422,7 +356,6 @@ fn dep<const BITS: u32>(src: u64, mask: u64) -> u64 {
     _pdep_u64(src, mask)
 }
 
-/// Adds `add[k]` to each of the 16 samples of row `r` whose bit is set in `m[k]`.
 #[cfg(target_arch = "x86_64")]
 #[inline]
 #[target_feature(enable = "avx2,bmi2")]
@@ -450,7 +383,6 @@ unsafe fn load64(p: *const u8) -> u64 {
 }
 
 #[cfg(target_arch = "x86_64")]
-/// MEL events the entries of quads `a..b` used, eight quads at a time.
 #[target_feature(enable = "avx2")]
 fn events_used(rec: &[u32; QM + 8], a: usize, b: usize) -> usize {
     let mut acc = _mm256_setzero_si256();
@@ -466,7 +398,6 @@ fn events_used(rec: &[u32; QM + 8], a: usize, b: usize) -> usize {
 }
 
 #[cfg(target_arch = "x86_64")]
-/// Contexts of the next row from this row's entries.
 #[target_feature(enable = "avx2")]
 fn contexts(row: &mut Row, q8: usize) {
     let base: *mut Row = row;
@@ -490,7 +421,6 @@ fn contexts(row: &mut Row, q8: usize) {
 }
 
 #[cfg(target_arch = "x86_64")]
-/// Clears the row's entries and prefixes and notes which quads have no context from above.
 #[target_feature(enable = "avx2")]
 fn row_begin(row: &mut Row, l: &Lane) {
     let (zero, q8) = (_mm256_setzero_si256(), l.shape.q8);
@@ -511,8 +441,6 @@ fn row_begin(row: &mut Row, l: &Lane) {
     }
 }
 
-/// Word `k` of the quads with no context from above, `none`, kept to the block's quads;
-/// every quad of the first row.
 fn bare(l: &Lane, k: usize, none: u64) -> u64 {
     let quads = match l.shape.qs - 64 * k {
         64.. => !0,
@@ -521,9 +449,6 @@ fn bare(l: &Lane, k: usize, none: u64) -> u64 {
     if l.r == 0 { quads } else { none & quads }
 }
 
-/// Loads the MEL events of the next pairs of the lane's row and sets the interleaved walk's
-/// bounds for them. Events are loaded for up to 16 pairs, which use 48 of them at most, three
-/// to a first-row pair.
 fn chunk_begin(row: &mut Row, l: &mut Lane, slot: &mut Slot) {
     l.to = (l.from + 16).min(l.shape.qs / 2);
     if l.mel.head < l.at + 64 {
@@ -548,12 +473,6 @@ fn splat(v: [i8; 16]) -> __m256i {
 }
 
 #[cfg(target_arch = "x86_64")]
-/// MagSgn of one quad row from the walk's row: two rows of 16-bit words, the sign in bit
-/// 15 and below it twice the magnitude with the half step above plane `p0`.
-///
-/// # Safety
-/// `ms` must be the lane's unstuffed MagSgn stream, readable `8 * q8 + 8` bytes past its
-/// end; `top` and `bottom` must have `2 * q8` words.
 #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt")]
 unsafe fn samples(
     row: &Row,

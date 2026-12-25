@@ -1,21 +1,15 @@
-//! Pictures brought to any size: what each new sample covers is averaged where a line
-//! shrinks, and a cubic is laid through its four neighbours where it grows.
-
 use rayon::prelude::*;
 
 use super::{Raster, Samples, f32_to_half, half_to_f32};
 use crate::decode::{Component, Image, MAX_SAMPLES};
 use crate::error::{Error, Result};
 
-/// For each sample of a new line, the samples of the old line it is made of and their weights,
-/// `per` of each.
 struct Taps {
     per: usize,
     index: Vec<u32>,
     weight: Vec<f32>,
 }
 
-/// The taps that make a line of `to` samples from one of `from`.
 fn taps(from: u32, to: u32) -> Taps {
     let step = from as f64 / to as f64;
     let last = from as i64 - 1;
@@ -58,7 +52,6 @@ fn taps(from: u32, to: u32) -> Taps {
     }
 }
 
-/// A plane of `w` samples a row resampled to `width` by `height`.
 fn plane(src: &[f32], w: usize, width: u32, height: u32) -> Vec<f32> {
     let h = src.len() / w.max(1);
     let (across, down) = (taps(w as u32, width), taps(h as u32, height));
@@ -88,8 +81,6 @@ fn plane(src: &[f32], w: usize, width: u32, height: u32) -> Vec<f32> {
     out
 }
 
-/// Resamples every channel of `r` to `width` by `height`. Integer samples are rounded and kept
-/// within their range; float samples stay floats.
 // ponytail: sums are in f32, exact for samples of up to 24 bits; f64 if deeper integers matter.
 pub fn resize(r: &Raster, width: u32, height: u32) -> Result<Raster> {
     if width == 0 || height == 0 || width as u64 * height as u64 > MAX_SAMPLES {

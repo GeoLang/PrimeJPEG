@@ -1,25 +1,16 @@
-//! Inverse discrete wavelet transforms.
-
 use super::geom::Rect;
 use super::simd::wide;
 use crate::codestream::part2::Atk;
 use rayon::prelude::*;
 use std::sync::Arc;
 
-/// 9/7 lifting step alpha.
 pub const ALPHA: f64 = -1.586_134_342_059_924;
-/// 9/7 lifting step beta.
 pub const BETA: f64 = -0.052_980_118_572_961;
-/// 9/7 lifting step gamma.
 pub const GAMMA: f64 = 0.882_911_075_530_934;
-/// 9/7 lifting step delta.
 pub const DELTA: f64 = 0.443_506_852_043_971;
-/// 9/7 scaling factor.
 pub const K: f64 = 1.230_174_104_914_001;
 
-/// A multiply-add rounded once, which every build of the lifting must give alike.
 pub(crate) trait Madd: Copy {
-    /// `self * m + a` with one rounding.
     fn madd(self, m: Self, a: Self) -> Self;
 }
 
@@ -42,9 +33,6 @@ impl Madd for f32 {
     }
 }
 
-/// `x * m + a` with one rounding, from arithmetic every processor has: the product is exact
-/// in an `f64`, and a sum that is not is set to its odd neighbour, which narrows to the
-/// `f32` the exact sum rounds to.
 #[cfg_attr(
     not(any(test, target_arch = "wasm32", target_arch = "x86_64")),
     allow(dead_code)
@@ -77,10 +65,7 @@ fn mirror(j: isize, n: isize) -> usize {
     }
 }
 
-/// Integer samples of reversible synthesis: 32-bit, or 64-bit for components of 30 bits and
-/// more, whose coefficients outgrow 32.
 pub trait Int: Fast + Into<i64> {
-    /// `v` cut to this type.
     fn of(v: i64) -> Self;
 }
 
@@ -98,7 +83,6 @@ impl Int for i64 {
     }
 }
 
-/// One-dimensional 5/3 synthesis in place; `i0` is the first sample's coordinate.
 pub fn synth_53<T: Int>(buf: &mut [T], i0: u32) {
     let n = buf.len() as isize;
     if n == 0 {
@@ -126,7 +110,6 @@ pub fn synth_53<T: Int>(buf: &mut [T], i0: u32) {
     }
 }
 
-/// One-dimensional 9/7 synthesis in place; `i0` is the first sample's coordinate.
 pub fn synth_97(buf: &mut [f64], i0: u32) {
     let n = buf.len() as isize;
     if n == 0 {
@@ -161,51 +144,33 @@ pub fn synth_97(buf: &mut [f64], i0: u32) {
     }
 }
 
-/// A lifting step of an arbitrary kernel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
-    /// Updates odd samples.
     pub odd: bool,
-    /// Offset of the first tap.
     pub off: i64,
-    /// Taps.
     pub coeffs: Vec<f64>,
-    /// Integer taps when the step is exact in integers.
     pub int_coeffs: Option<Vec<i64>>,
-    /// Rounding shift for reversible kernels.
     pub eps: u32,
-    /// Rounding offset for reversible kernels.
     pub beta: f64,
 }
 
-/// Arbitrary lifting kernel from an ATK segment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lifting {
-    /// Integer-to-integer.
     pub reversible: bool,
-    /// What synthesis scales even samples by before lifting.
     pub k: f64,
-    /// What it scales odd samples by.
     pub high: f64,
-    /// Symmetric boundary extension.
     pub symmetric: bool,
-    /// Lifting steps.
     pub steps: Vec<Step>,
 }
 
-/// Wavelet kernel.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kernel {
-    /// Reversible 5/3.
     Rev53,
-    /// Irreversible 9/7.
     Irr97,
-    /// Kernel from an ATK segment.
     Lifting(Lifting),
 }
 
 impl Kernel {
-    /// Expands ATK lifting steps into taps.
     pub fn from_atk(atk: &Atk) -> Kernel {
         let mut odd = atk.odd_first;
         let steps: Vec<Step> = atk
@@ -249,7 +214,6 @@ impl Kernel {
         })
     }
 
-    /// Integer-to-integer kernel.
     pub fn reversible(&self) -> bool {
         match self {
             Kernel::Rev53 => true,
@@ -258,7 +222,6 @@ impl Kernel {
         }
     }
 
-    /// One-dimensional integer synthesis; a no-op for 9/7.
     pub fn synth_int<T: Int>(&self, buf: &mut [T], i0: u32) {
         match self {
             Kernel::Rev53 => synth_53(buf, i0),
@@ -267,7 +230,6 @@ impl Kernel {
         }
     }
 
-    /// One-dimensional floating point synthesis; a no-op for 5/3.
     pub fn synth_float(&self, buf: &mut [f64], i0: u32) {
         match self {
             Kernel::Rev53 => {}
@@ -276,10 +238,6 @@ impl Kernel {
         }
     }
 
-    /// [`Kernel::synth_float`] down every column of `data`, whose rows are `w` samples and
-    /// start at row `i0`, where the kernel can do it a row at a time; `false` leaves `data`
-    /// as it was.
-    /// Whether this is the irreversible 5/3 kernel [`Irr53`] does fast.
     pub(crate) fn irr53(&self) -> bool {
         let Kernel::Lifting(l) = self else {
             return false;
@@ -301,8 +259,6 @@ impl Kernel {
         true
     }
 
-    /// The kernel as lifting steps, those of Part 1 included, when it is whole-sample
-    /// symmetric: the kernels single sample overlap takes (T.801 I.3).
     pub(crate) fn whole_sample(&self) -> Option<Lifting> {
         let step = |odd: bool, c: f64, eps: u32, beta: f64, int: Option<i64>| Step {
             odd,
@@ -343,14 +299,6 @@ impl Kernel {
     }
 }
 
-/// What synthesis scales the even and the odd samples of an irreversible kernel by, taken
-/// from its lifting steps: what analysis by them makes of a constant in the even samples,
-/// and half of what it makes of an alternating signal in the odd ones.
-///
-/// The marker's factor K is the first of these for a kernel that keeps its normalisation
-/// rule, and its inverse is the second whenever the high-pass rejects a constant. For a
-/// kernel whose high-pass does not, files in circulation were written, and are read by the
-/// decoders in use, with these scales and not with K and 1/K.
 fn scales(steps: &[Step]) -> Option<(f64, f64)> {
     // Every tap of a step falls on samples of the other parity, which a constant or an
     // alternating signal keeps all alike: a step adds them its taps' sum times over.
@@ -411,13 +359,11 @@ impl Lifting {
         }
     }
 
-    /// Integer update of sample `p` by step `s`.
     pub(crate) fn int_update(&self, s: &Step, v: &[i64], p: i64) -> i64 {
         let n = v.len() as i64;
         self.int_update_at(s, v, p, |j| extend(j, n, self.symmetric))
     }
 
-    /// [`Lifting::int_update`] with the taps placed by `at`.
     pub(crate) fn int_update_at(
         &self,
         s: &Step,
@@ -448,13 +394,11 @@ impl Lifting {
         }
     }
 
-    /// Floating point update of sample `p` by step `s`.
     pub(crate) fn float_update(&self, s: &Step, v: &[f64], p: i64) -> f64 {
         let n = v.len() as i64;
         self.float_update_at(s, v, p, |j| extend(j, n, self.symmetric))
     }
 
-    /// [`Lifting::float_update`] with the taps placed by `at`.
     pub(crate) fn float_update_at(
         &self,
         s: &Step,
@@ -470,13 +414,6 @@ impl Lifting {
             .sum()
     }
 
-    /// What each step, in synthesis order, multiplies a corner sample of the irreversible
-    /// single-sample-overlap transform by, or its analysis inverse with `analysis`.
-    ///
-    /// A corner sample takes the value a constant signal would: after analysis step `s` of
-    /// its parity, `B_s` times the sample (T.801 Equation G-1, I-13, I-16). The last such step
-    /// has `B = K` (G.2.1.2), so after the `1/K` scaling the corner's low-pass coefficient is
-    /// the sample itself.
     pub(crate) fn corner_scales(&self, analysis: bool) -> Vec<f64> {
         let n = self.steps.len();
         // B_{-2}, B_{-1}, then B_s at s + 2, s counted in analysis order.
@@ -497,12 +434,6 @@ impl Lifting {
             .collect()
     }
 
-    /// One-dimensional synthesis of a line cut into cells of `dc` samples that share their
-    /// corner samples (T.801 I.3.1.6): a sample lifts from the samples of its own cell, the
-    /// cell mirrored at its ends, and the corners, at multiples of `dc`, are not lifted:
-    /// reversible kernels leave them, irreversible ones scale them by [`corner_scales`].
-    ///
-    /// [`corner_scales`]: Lifting::corner_scales
     pub(crate) fn sso_synth_int<T: Int>(&self, buf: &mut [T], i0: u32, dc: u32) {
         if buf.len() < 2 {
             return self.synth_int(buf, i0);
@@ -524,7 +455,6 @@ impl Lifting {
         }
     }
 
-    /// [`Lifting::sso_synth_int`] in floating point.
     pub(crate) fn sso_synth_float(&self, buf: &mut [f64], i0: u32, dc: u32) {
         if buf.len() < 2 {
             return self.synth_float(buf, i0);
@@ -619,9 +549,6 @@ impl Lifting {
         }
     }
 
-    /// [`Lifting::synth_float`] down the columns of `data`: the same arithmetic on each
-    /// sample, a row at a time. A step reads only rows of the other parity, which it leaves
-    /// alone, so the order across a row does not matter.
     fn synth_float_down(&self, data: &mut [f64], w: usize, i0: u32) {
         let n = (data.len() / w.max(1)) as i64;
         if n == 0 || w == 0 {
@@ -684,8 +611,6 @@ impl Lifting {
     }
 }
 
-/// The cells of a line under single sample overlap: samples `i0..i0 + n` cut at every
-/// multiple of `dc`, each cut a corner sample that the cells on both sides share.
 pub(crate) struct Cells {
     i0: i64,
     i1: i64,
@@ -701,8 +626,6 @@ impl Cells {
         }
     }
 
-    /// Where the taps of sample `p` (counted from the line's start) fall in the line, read
-    /// within its cell mirrored at the cell's ends; `None` for a corner sample.
     pub(crate) fn of(&self, p: i64) -> Option<impl Fn(i64) -> usize + use<>> {
         let a = self.i0 + p;
         if a.rem_euclid(self.dc) == 0 {
@@ -718,7 +641,6 @@ impl Cells {
     }
 }
 
-/// Interleaves the parts of a split into one rectangle.
 pub fn interleave<T: Copy + Default>(split: u8, rect: Rect, parts: &[(&[T], Rect)]) -> Vec<T> {
     let w = rect.width() as usize;
     let h = rect.height() as usize;
@@ -759,13 +681,6 @@ pub fn interleave<T: Copy + Default>(split: u8, rect: Rect, parts: &[(&[T], Rect
     out
 }
 
-/// Applies `line` to the rows and columns a split code halves.
-pub fn inverse_split<T: Copy>(data: &mut [T], split: u8, rect: Rect, line: impl Fn(&mut [T], u32)) {
-    inverse_split_down(data, split, rect, line, |_, _, _| false)
-}
-
-/// [`inverse_split`] that first offers the columns to `down` as whole rows of the given width
-/// starting at the given row; `down` returns `false` to leave them to `line`.
 pub(crate) fn inverse_split_down<T: Copy>(
     data: &mut [T],
     split: u8,
@@ -796,7 +711,6 @@ pub(crate) fn inverse_split_down<T: Copy>(
     }
 }
 
-/// [`inverse_split`] with one line synthesis for the rows and another for the columns.
 pub(crate) fn inverse_split_two<T: Copy>(
     data: &mut [T],
     split: u8,
@@ -827,7 +741,6 @@ pub(crate) fn inverse_split_two<T: Copy>(
     }
 }
 
-/// One-dimensional multi-level synthesis of `coeffs` stored low band first.
 pub fn synth_levels<T: Copy + Default>(
     coeffs: &[T],
     x0: u32,
@@ -887,7 +800,6 @@ pub(crate) fn lift<T: Copy, F: Fn(T, T, T) -> T>(a: &mut [T], b: &[T], o: usize,
     }
 }
 
-/// [`lift`] reading the samples it updates from `x` instead of `a`.
 #[inline(always)]
 pub(crate) fn lift_from<T: Copy, F: Fn(T, T, T) -> T>(
     a: &mut [T],
@@ -919,7 +831,6 @@ pub(crate) fn lift_from<T: Copy, F: Fn(T, T, T) -> T>(
     }
 }
 
-/// `x[i] = f(x[i], a[i], b[i])`, each chunk read whole before it is written.
 #[inline(always)]
 pub(crate) fn rows3<T: Copy, F: Fn(T, T, T) -> T>(x: &mut [T], a: &[T], b: &[T], f: F) {
     let n = x.len().min(a.len()).min(b.len());
@@ -1003,8 +914,6 @@ impl<T: Copy + Default + Send + Sync> Strips<T> {
     }
 }
 
-/// A plane of samples that several threads write at once, each its own rows or parts of rows: a
-/// slice's memory without the borrow that would keep it to one thread.
 pub(crate) struct Rows<T> {
     ptr: *mut T,
     width: usize,
@@ -1071,8 +980,6 @@ pub(super) fn vstep<T: Copy, F: Fn(T, T, T) -> T>(
     }
 }
 
-/// [`vstep`] of lifting step `s` through [`Fast::step`], for samples whose step has a
-/// vector kernel that a closure over single samples would not be compiled into.
 #[inline(always)]
 pub(super) fn vrow<T: Fast>(s: usize, a: &mut [&mut [T]], b: &[&mut [T]], j: isize, o: usize) {
     if j < 0 || j as usize >= a.len() {
@@ -1090,8 +997,6 @@ fn vscale<T: Copy + std::ops::MulAssign>(rows: &mut [&mut [T]], j: isize, k: T) 
     }
 }
 
-/// Interleaves the first pairs of 16-bit `l` and `h` into `d` with the vector unit, where
-/// samples are that size and it is there; returns the pairs done.
 #[inline(always)]
 fn pairs16<T: Copy>(d: &mut [T], l: &[T], h: &[T]) -> usize {
     #[cfg(any(
@@ -1115,7 +1020,6 @@ fn pairs16<T: Copy>(d: &mut [T], l: &[T], h: &[T]) -> usize {
     0
 }
 
-/// Low and high samples by turns into `d`, a low one first and last if `d` is odd.
 #[inline(always)]
 fn turns<T: Copy>(d: &mut [T], l: &[T], h: &[T]) {
     let done = pairs16(d, l, h);
@@ -1151,13 +1055,10 @@ pub(crate) struct Level {
     pub(crate) nlv: usize,
     pub(crate) px: usize,
     pub(crate) py: usize,
-    /// The level splits across and down; a Part 2 level may split one way only.
     pub(crate) xs: bool,
     pub(crate) ys: bool,
 }
 
-/// Synthesises level `l` in `buf` and writes its rows into the low-low quadrant of `dst`,
-/// the level above. `scaled` is as [`Bands::scaled`].
 pub(crate) fn synth_level<T: Fast>(
     buf: &mut [T],
     l: Level,
@@ -1187,7 +1088,6 @@ pub(crate) fn synth_level<T: Fast>(
         });
 }
 
-/// Where row `r` of level `l` lies in a lifted buffer, which holds the low rows first.
 pub(crate) fn level_at(l: Level, r: usize) -> usize {
     if !l.ys {
         r
@@ -1206,7 +1106,6 @@ pub(crate) fn level_row<T: Copy>(buf: &[T], l: Level, r: usize, out: &mut [T]) {
     interleave_row(out, &s[..l.nl], &s[l.nl..], l.px);
 }
 
-/// Rows of a level small enough to be listed on the stack.
 const SMALL: usize = 64;
 
 pub(crate) fn lift_level<T: Fast>(buf: &mut [T], l: Level, scaled: bool) {
@@ -1365,22 +1264,14 @@ impl Level {
     }
 }
 
-/// Rows loaded at a time: few enough that the lines just lifted along are still close by
-/// when they are lifted down.
 const ROWS: usize = 4;
 
-/// Steps a sweep takes at a time.
 const SWEEP: usize = 16;
 
-/// Columns a sweep takes through every step before the next ones.
 const SPAN: usize = 64;
 
-/// A lifting step for a sweep: the step, its row and the two rows next to it.
 pub type Op<T> = (usize, *mut T, *const T, *const T);
 
-/// Largest magnitude, sums of two neighbours included, that one level of reversible
-/// synthesis reaches from a low-low band bounded by `ll` and its three high bands, and the
-/// bound on what the level puts out.
 pub(crate) fn level_reach(ll: u64, high: [u64; 3]) -> (u64, u64) {
     let mut top = 0;
     let mut lift = |lo: u64, hi: u64| {
@@ -1395,27 +1286,17 @@ pub(crate) fn level_reach(ll: u64, high: [u64; 3]) -> (u64, u64) {
     (top.max(out), out)
 }
 
-/// Band rows a [`Chain`] synthesises.
 pub(crate) trait Bands<T>: Sync {
-    /// Loads row `j` of the low (0) or high (1) band of level `k` into `row`, leaving the
-    /// low-low quadrant of levels above the first untouched; returns whether what it loaded
-    /// of the low half and of the high half is all zero.
     fn fill(&self, k: usize, b: usize, j: usize, row: &mut [T]) -> [bool; 2];
 
-    /// The low and high halves of that row where they can be read in place instead.
     fn view(&self, _k: usize, _b: usize, _j: usize) -> [Option<&[T]>; 2] {
         [None, None]
     }
 
-    /// Bounds on the magnitudes of the lowest band and of the three high bands of level `k`
-    /// among the rows that can be loaded so far.
     fn peaks(&self, _k: usize) -> [u64; 4] {
         [0; 4]
     }
 
-    /// Whether band rows come with the scaling of irreversible synthesis already in them:
-    /// the lowest band by [`Fast::GAIN`] and the high-high bands by its inverse. Rows then
-    /// take only the lifting steps, and what a level hands up is scaled by the gain.
     fn scaled(&self) -> bool {
         false
     }
@@ -1433,7 +1314,6 @@ struct Lift<T> {
     ring: [Vec<T>; 2],
     zero: [Vec<bool>; 2],
     at: Progress,
-    /// Or of the magnitudes the level below has put into the low rows, for 16-bit samples.
     peak: u64,
 }
 
@@ -1450,8 +1330,6 @@ impl<T: Fast> Lift<T> {
         }
     }
 
-    /// The rings, made when a level first runs: the thread that lifts it then clears and
-    /// first touches them, not the thread that planned the chain.
     fn rows(&mut self) -> [Rows<T>; 2] {
         let (w, cap) = (self.l.w, self.cap);
         if self.ring[0].is_empty() {
@@ -1572,7 +1450,6 @@ impl<T: Fast> Lift<T> {
         self.zero[b][j % self.cap[b]]
     }
 
-    /// Samples `cx..` of row `r` in their order across the row, as many as `out` holds.
     #[inline(always)]
     fn part(&self, r: usize, cx: usize, out: &mut [T]) {
         let (b, j) = self.l.locate(r);
@@ -1622,8 +1499,6 @@ impl<T: Fast> Lift<T> {
     }
 }
 
-/// The rows each level of a chain loads and completes in each batch, and the rows each
-/// level's rings hold for that.
 struct Plan {
     batches: Vec<Vec<(usize, usize)>>,
     caps: Vec<[usize; 2]>,
@@ -1662,16 +1537,12 @@ impl Plan {
     }
 }
 
-/// A plan and what it was made for: the height, low rows, parity and crop of each level,
-/// the steps of the kernel, and the rows each batch completes.
 struct Planned {
     rows: Vec<[usize; 4]>,
     ys: Vec<usize>,
     plan: Arc<Plan>,
 }
 
-/// The plans of the chains made so far. Columns do not come into a plan, so chains over
-/// the same rows, as those of the panels of a tile are, share one.
 #[derive(Default)]
 pub(crate) struct Plans(Vec<Planned>);
 
@@ -1700,21 +1571,15 @@ impl Plans {
     }
 }
 
-/// Multi-level synthesis lifted line by line: each level keeps only the rows its lifting
-/// steps still reach, and rows are pulled in batches whose sizes are fixed up front.
 pub(crate) struct Chain<T> {
     lifts: Vec<Lift<T>>,
     crops: Vec<(usize, usize)>,
     plan: Arc<Plan>,
-    /// Set once 16-bit samples may no longer hold a level exactly; nothing runs after.
     wide: bool,
     reach: u64,
 }
 
 impl<T: Fast> Chain<T> {
-    /// Plans `levels` so that batch `i` completes the first `ys[i]` rows of the last level;
-    /// level `k` reads its low-low quadrant from the previous output at `crops[k]`. A chain
-    /// over the same rows as one that `plans` has seen takes its plan.
     pub(crate) fn new(
         plans: &mut Plans,
         levels: &[Level],
@@ -1735,42 +1600,35 @@ impl<T: Fast> Chain<T> {
         }
     }
 
-    /// Whether a batch stopped short because 16-bit samples might have overflowed in it.
     pub(crate) fn wide(&self) -> bool {
         self.wide
     }
 
-    /// Bound on the magnitudes of the last level's rows, for 16-bit samples.
     pub(crate) fn reach(&self) -> u64 {
         self.reach
     }
 
-    /// How many levels the chain lifts.
     pub(crate) fn levels(&self) -> usize {
         self.lifts.len()
     }
 
-    /// Bytes the rings of the levels take once they have run.
     pub(crate) fn bytes(&self) -> u64 {
         let ring = |l: &Lift<T>| (l.cap[0] + l.cap[1]) as u64 * l.l.w as u64;
         self.lifts.iter().map(ring).sum::<u64>() * size_of::<T>() as u64
     }
 
-    /// Rows of the low and high bands of level `k` that batch `i` has read.
     pub(crate) fn reads(&self, i: usize, k: usize) -> [usize; 2] {
         let t = self.plan.batches[i][k].0;
         let lows = self.lifts[k].l.lows(t);
         [lows, t - lows]
     }
 
-    /// Runs batch `i`, loading band rows from `src`.
     pub(crate) fn run(&mut self, i: usize, src: &impl Bands<T>) {
         for k in 0..self.lifts.len() {
             self.run_level(i, k, src);
         }
     }
 
-    /// Runs level `k` in batch `i`; levels run in order.
     fn run_level(&mut self, i: usize, k: usize, src: &impl Bands<T>) {
         if size_of::<T>() == 2 && !self.wide {
             // Each level starts from what the level below actually put out, so the bound
@@ -1801,12 +1659,10 @@ impl<T: Fast> Chain<T> {
         }
     }
 
-    /// Whether row `r` of the last level is all zero; valid until the next batch runs.
     pub(crate) fn zero(&self, r: usize) -> bool {
         self.lifts.last().expect("levels").zero(r)
     }
 
-    /// Row `r` of the last level with its low half first; valid until the next batch runs.
     pub(crate) fn line(&self, r: usize) -> (&[T], Level) {
         let lift = self.lifts.last().expect("levels");
         let (b, j) = lift.l.locate(r);
@@ -1817,16 +1673,11 @@ impl<T: Fast> Chain<T> {
     }
 }
 
-/// Sample type with vectorizable 5/3 or 9/7 synthesis.
 pub trait Fast: Copy + Default + Send + Sync {
-    /// Vertical lifting steps; even steps update low rows, odd steps high rows.
     const STEPS: usize;
 
-    /// Horizontal lifting of low and high halves; `p` is the parity of the first sample.
     fn hsynth(lo: &mut [Self], hi: &mut [Self], p: usize);
 
-    /// [`Fast::hsynth`] of the halves `ls` and `hs` into `lo` and `hi`; `lo` holds the low
-    /// half already when `ls` is `None`.
     #[inline(always)]
     fn hsynth_from(ls: Option<&[Self]>, hs: &[Self], lo: &mut [Self], hi: &mut [Self], p: usize) {
         if let Some(ls) = ls {
@@ -1835,70 +1686,44 @@ pub trait Fast: Copy + Default + Send + Sync {
         hi.copy_from_slice(hs);
         Self::hsynth(lo, hi, p);
     }
-    /// Vertical lifting of rows `w` wide; `p` is the parity of the first row.
     fn vsynth(lo: &mut [Self], hi: &mut [Self], w: usize, p: usize);
-    /// Vertical lifting over row slices; `p` is the parity of the first row.
     fn vsynth_rows(lo: &mut [&mut [Self]], hi: &mut [&mut [Self]], p: usize);
-    /// Vertical lifting step `s` of one row from its two neighbours in the other band.
     fn step(s: usize, x: &mut [Self], a: &[Self], b: &[Self]);
-    /// Runs `ops`, in order, on one run of columns after another of rows `n` long, so that
-    /// every step that is ready goes over a run while it is close.
-    ///
-    /// # Safety
-    /// The rows of `ops` hold `n` samples, and no step's row is one of its neighbours.
     #[inline(always)]
     unsafe fn sweep(ops: &[Op<Self>], n: usize) {
         // SAFETY: the caller's.
         unsafe { spans(ops, n) }
     }
-    /// Scales a horizontally synthesized low or `high` row before vertical lifting.
     fn scale(high: bool, x: &mut [Self]);
-    /// Synthesis along lines of one sample, the `high` one where it is odd: the sample as it
-    /// is, or half of it. `scaled` samples carry the factor lifting would have taken out
-    /// along them, which comes out here instead.
     fn lone(x: &mut [Self], high: bool, scaled: bool);
-    /// Or of the magnitudes of `x`, for integer samples.
     #[inline(always)]
     fn bits(_x: &[Self]) -> u64 {
         0
     }
-    /// What [`Fast::hsynth`] and then [`Fast::scale`] multiply a low sample of a low row by.
     const GAIN: f64 = 1.0;
-    /// [`Fast::hsynth`] without its scaling.
     #[inline(always)]
     fn hlift(lo: &mut [Self], hi: &mut [Self], p: usize) {
         Self::hsynth(lo, hi, p)
     }
-    /// [`Fast::hlift`] of a row whose high half is all zero.
     #[inline(always)]
     fn hlift_flat(lo: &mut [Self], hi: &mut [Self], p: usize) {
         Self::hlift(lo, hi, p)
     }
-    /// Scales a low row by [`Fast::GAIN`].
     #[inline(always)]
     fn gain(_x: &mut [Self]) {}
-    /// [`Fast::vsynth_rows`] without its scaling.
     #[inline(always)]
     fn vlift_rows(lo: &mut [&mut [Self]], hi: &mut [&mut [Self]], p: usize) {
         Self::vsynth_rows(lo, hi, p)
     }
-    /// `x` as a sample of this type holds it.
     fn held(x: f64) -> f64 {
         x
     }
-    /// Bounds on what one level of synthesis forms from a lowest band within `ll` and three
-    /// high bands within `high`, for samples that hold only so much: on every sample and
-    /// neighbour sum, and on the samples the level puts out.
     #[inline(always)]
     fn reach(_ll: u64, _high: [u64; 3]) -> (u64, u64) {
         (0, 0)
     }
 }
 
-/// [`Fast::sweep`] through [`Fast::step`], a run of columns at a time.
-///
-/// # Safety
-/// As [`Fast::sweep`].
 #[inline(always)]
 unsafe fn spans<T: Fast>(ops: &[Op<T>], n: usize) {
     for at in (0..n).step_by(SPAN) {
@@ -1917,14 +1742,7 @@ unsafe fn spans<T: Fast>(ops: &[Op<T>], n: usize) {
     }
 }
 
-/// The 9/7 steps of 32-bit floats a unit at a time, as [`super::fixed`] takes its 16-bit
-/// samples: every step that is ready goes over a few columns of a unit's rows while they are
-/// in registers, so a sample is read and written once a sweep and not once a step.
 trait Fused: Fast {
-    /// [`Fast::sweep`] of `ops` where they make up units; whether they did.
-    ///
-    /// # Safety
-    /// As [`Fast::sweep`].
     #[inline(always)]
     unsafe fn fused(_ops: &[Op<Self>], _n: usize) -> bool {
         false
@@ -1971,11 +1789,6 @@ mod fused {
     use super::super::fixed::Unit;
     use std::arch::aarch64::*;
 
-    /// The steps from `first` on of each unit over rows of `n` floats, with multipliers `c`;
-    /// returns the samples done, the whole vectors.
-    ///
-    /// # Safety
-    /// As [`super::Fast::sweep`] for the ops the units are made of, whose rows are floats.
     #[target_feature(enable = "neon")]
     pub(super) unsafe fn units(units: &[Unit], first: usize, n: usize, c: [f32; 4]) -> usize {
         let done = n / 4 * 4;
@@ -2018,12 +1831,6 @@ mod fused {
     use super::super::fixed::Unit;
     use std::arch::x86_64::*;
 
-    /// The steps from `first` on of each unit over rows of `n` floats, with multipliers `c`;
-    /// returns the samples done, the whole vectors.
-    ///
-    /// # Safety
-    /// As [`super::Fast::sweep`] for the ops the units are made of, whose rows are floats;
-    /// AVX2 and FMA are there.
     #[target_feature(enable = "avx2,fma")]
     pub(super) unsafe fn units(units: &[Unit], first: usize, n: usize, c: [f32; 4]) -> usize {
         let done = n / 8 * 8;
@@ -2061,15 +1868,10 @@ mod fused {
     }
 }
 
-/// A multiply-add of one rounding for WebAssembly's vector unit, which has none: made of
-/// doubles, as [`once`] makes it a sample at a time. It takes as long as that does, so the
-/// lifting is left to the plain loops; the colour transform, which packs bytes after it, uses it.
 #[cfg(target_feature = "simd128")]
 pub(super) mod fused {
     use std::arch::wasm32::*;
 
-    /// `x * m + a` of two doubles that came from floats, rounded so that narrowing the sum
-    /// to floats rounds the exact one once.
     #[inline(always)]
     fn odd(x: v128, m: v128, a: v128) -> v128 {
         let zero = f64x2_splat(0.0);
@@ -2085,7 +1887,6 @@ pub(super) mod fused {
         i64x2_add(s, v128_and(sticky, by))
     }
 
-    /// `x * m + a` of four floats with one rounding.
     #[inline(always)]
     pub(in super::super) fn madd(x: v128, m: v128, a: v128) -> v128 {
         let low = |v: v128| f64x2_promote_low_f32x4(v);
@@ -2133,21 +1934,15 @@ pub(super) mod fused {
     }
 }
 
-/// The reversible steps through the vector kernels of [`super::fixed`], which skip
-/// stretches that lift to nothing, for the sample types and machines those take. Each
-/// says whether it did the step.
 trait Short: Sized {
     #[inline(always)]
     fn try_step(_s: usize, _x: &mut [Self], _a: &[Self], _b: &[Self]) -> bool {
         false
     }
-    /// A step along a line, as [`super::fixed::along`] has it.
     #[inline(always)]
     fn try_along(_s: usize, _a: &mut [Self], _b: &[Self], _o: usize) -> bool {
         false
     }
-    /// # Safety
-    /// As [`Fast::sweep`].
     #[inline(always)]
     unsafe fn try_sweep(_ops: &[Op<Self>], _n: usize) -> bool {
         false
@@ -2181,16 +1976,6 @@ impl Short for i16 {
         }
         super::fixed::vectors()
     }
-}
-
-/// Sample type with the forward transform as well.
-pub trait Forward: Fast {
-    /// Forward horizontal lifting of the even (`lo`) and odd (`hi`) samples of a line.
-    fn hanalysis(lo: &mut [Self], hi: &mut [Self], p: usize);
-    /// Forward vertical lifting step `s` of one row from its two neighbours in the other band.
-    fn astep(s: usize, x: &mut [Self], a: &[Self], b: &[Self]);
-    /// Scales a vertically analysed low or `high` row.
-    fn ascale(high: bool, x: &mut [Self]);
 }
 
 macro_rules! reversible {
@@ -2289,41 +2074,15 @@ macro_rules! reversible {
     }
 }
 
-        impl Forward for $t {
-    fn hanalysis(lo: &mut [$t], hi: &mut [$t], p: usize) {
-        lift(hi, lo, 1 - p, |x, a, b| {
-            x.wrapping_sub(a.wrapping_add(b) >> 1)
-        });
-        lift(lo, hi, p, |x, a, b| {
-            x.wrapping_add(a.wrapping_add(b).wrapping_add(2) >> 2)
-        });
-    }
-    fn astep(s: usize, x: &mut [$t], a: &[$t], b: &[$t]) {
-        let rows = x.iter_mut().zip(a).zip(b);
-        if s == 0 {
-            for ((x, &a), &b) in rows {
-                *x = x.wrapping_sub(a.wrapping_add(b) >> 1);
-            }
-        } else {
-            for ((x, &a), &b) in rows {
-                *x = x.wrapping_add(a.wrapping_add(b).wrapping_add(2) >> 2);
-            }
-        }
-    }
-    fn ascale(_: bool, _: &mut [$t]) {}
-        }
     )*};
 }
 
 reversible!(i32, i16, i64);
 
-/// A sample of the irreversible 5/3 kernel (an ATK of two steps, a quarter and a half, with no
-/// scaling): the reversible kernel's lifting in floating point, without its rounding.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[repr(transparent)]
 pub struct Irr53(pub f64);
 
-/// [`Irr53`] in single precision, as the decoder works in unless asked to be precise.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[repr(transparent)]
 pub struct Irr53s(pub f32);
@@ -2331,26 +2090,17 @@ pub struct Irr53s(pub f32);
 macro_rules! irr53 {
     ($($t:ident: $f:ty),*) => {$(
         impl $t {
-            /// `v` read as samples of this kernel; the types share one layout.
-            pub fn slice(v: &mut [$f]) -> &mut [$t] {
+            pub fn plain(v: &mut [$t]) -> &mut [$f] {
                 // SAFETY: the type is a transparent float, so the slices have one layout.
                 unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr().cast(), v.len()) }
             }
 
-            /// `v` back as plain samples.
-            pub fn plain(v: &mut [$t]) -> &mut [$f] {
-                // SAFETY: as in `slice`.
-                unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr().cast(), v.len()) }
-            }
-
-            /// The vector `v` taken over as samples of this kernel, without a copy.
             pub fn take(v: Vec<$f>) -> Vec<$t> {
                 let mut v = std::mem::ManuallyDrop::new(v);
                 // SAFETY: same layout and allocation; the original is not dropped.
                 unsafe { Vec::from_raw_parts(v.as_mut_ptr().cast(), v.len(), v.capacity()) }
             }
 
-            /// The vector `v` handed back as plain samples, without a copy.
             pub fn give(v: Vec<$t>) -> Vec<$f> {
                 let mut v = std::mem::ManuallyDrop::new(v);
                 // SAFETY: as in `take`.
@@ -2502,42 +2252,16 @@ macro_rules! irreversible {
                 vlift(hi, lo, w, 1 - p, |x, a, b| (a + b).madd(al, x));
             }
         }
-        impl Forward for $t {
-            fn hanalysis(lo: &mut [$t], hi: &mut [$t], p: usize) {
-                let [al, be, g, d] = [ALPHA, BETA, GAMMA, DELTA].map(|c| c as $t);
-                lift(hi, lo, 1 - p, |x, a, b| x + al * (a + b));
-                lift(lo, hi, p, |x, a, b| x + be * (a + b));
-                lift(hi, lo, 1 - p, |x, a, b| x + g * (a + b));
-                lift(lo, hi, p, |x, a, b| x + d * (a + b));
-                lo.iter_mut().for_each(|x| *x *= (1.0 / K) as $t);
-                hi.iter_mut().for_each(|x| *x *= K as $t);
-            }
-            fn astep(s: usize, x: &mut [$t], a: &[$t], b: &[$t]) {
-                let c = [ALPHA, BETA, GAMMA, DELTA][s] as $t;
-                for ((x, &a), &b) in x.iter_mut().zip(a).zip(b) {
-                    *x += c * (a + b);
-                }
-            }
-            fn ascale(high: bool, x: &mut [$t]) {
-                let k = if high { K } else { 1.0 / K } as $t;
-                x.iter_mut().for_each(|x| *x *= k);
-            }
-        }
     )*};
 }
 
 irreversible!(f32, f64);
 
-/// A single float of the 9/7 kernel on an Intel processor without the instruction that rounds
-/// a multiply-add once. Its lifting is `f32`'s with every step by `once`, which gives the
-/// same samples and is far quicker there than the library routine `f32` falls back on. It is
-/// a type of its own so that what is built for processors with the instruction stays as it is.
 #[cfg(target_arch = "x86_64")]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[repr(transparent)]
 pub struct Soft(pub f32);
 
-/// Whether [`Soft`] stands in for `f32`: the processor lacks the instruction.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn soft() -> bool {
     !is_x86_feature_detected!("fma")
@@ -2553,32 +2277,27 @@ impl std::ops::MulAssign for Soft {
 
 #[cfg(target_arch = "x86_64")]
 impl Soft {
-    /// `x + c * (a + b)`, rounded once.
     #[inline(always)]
     fn lift(c: f32) -> impl Fn(Soft, Soft, Soft) -> Soft + Copy {
         move |x, a, b| Soft(once(a.0 + b.0, c, x.0))
     }
 
-    /// `v` back as plain samples; the types share one layout.
     pub fn plain(v: &mut [Soft]) -> &mut [f32] {
         // SAFETY: the type is a transparent float, so the slices have one layout.
         unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr().cast(), v.len()) }
     }
 
-    /// `v` read as plain samples.
     pub fn floats(v: &[Soft]) -> &[f32] {
         // SAFETY: as in `plain`.
         unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), v.len()) }
     }
 
-    /// The vector `v` taken over as samples of this type, without a copy.
     pub fn take(v: Vec<f32>) -> Vec<Soft> {
         let mut v = std::mem::ManuallyDrop::new(v);
         // SAFETY: same layout and allocation; the original is not dropped.
         unsafe { Vec::from_raw_parts(v.as_mut_ptr().cast(), v.len(), v.capacity()) }
     }
 
-    /// The vector `v` handed back as plain samples, without a copy.
     pub fn give(v: Vec<Soft>) -> Vec<f32> {
         let mut v = std::mem::ManuallyDrop::new(v);
         // SAFETY: as in `take`.
@@ -2586,7 +2305,6 @@ impl Soft {
     }
 }
 
-/// `f32`'s kernel, step for step.
 #[cfg(target_arch = "x86_64")]
 impl Fast for Soft {
     const STEPS: usize = 4;
@@ -2721,7 +2439,6 @@ fn vjoin<T: Fast>(lo: &mut [T], hi: &mut [T], w: usize, p: usize) -> Vec<T> {
     out
 }
 
-/// Two-dimensional synthesis of one split; returns the parts back when the fast path does not apply.
 pub fn synth_fast<T: Fast>(
     split: u8,
     rect: Rect,
@@ -2789,8 +2506,6 @@ pub fn synth_fast<T: Fast>(
 mod tests {
     use super::*;
 
-    /// Units of float rows swept by the vector kernels match the steps taken one row and
-    /// one sample at a time, to the bit.
     #[test]
     fn float_units_match_steps_in_turn() {
         let mut x = 0x2545_F491_4F6C_DD1Du64;
@@ -3187,37 +2902,5 @@ mod tests {
         let out = synth_levels(&[1i32, 2, 3, 4, 5], 0, 2, |_: &mut [i32], _| {});
         assert_eq!(out.len(), 5);
         assert_eq!(out[0], 1);
-    }
-
-    #[test]
-    fn analysis_inverts_synthesis() {
-        let mut g = Lcg(3);
-        for n in 2..40 {
-            for p in 0..2 {
-                let line: Vec<i32> = (0..n).map(|_| g.next(512) as i32 - 256).collect();
-                let mut lo: Vec<i32> = line[p..].iter().step_by(2).copied().collect();
-                let mut hi: Vec<i32> = line[1 - p..].iter().step_by(2).copied().collect();
-                i32::hanalysis(&mut lo, &mut hi, p);
-                i32::hsynth(&mut lo, &mut hi, p);
-                let mut out = vec![0; n];
-                interleave_row(&mut out, &lo, &hi, p);
-                assert_eq!(out, line, "n {n} p {p}");
-            }
-        }
-        let (a, b) = ([7, -3, 100], [-9, 4, 55]);
-        for s in 0..2 {
-            let mut x = [5, -6, 1000];
-            i32::astep(s, &mut x, &a, &b);
-            i32::step(1 - s, &mut x, &a, &b);
-            assert_eq!(x, [5, -6, 1000]);
-        }
-        let mut f = [1.5f32; 4];
-        for s in 0..4 {
-            f32::astep(s, &mut f, &[0.25; 4], &[2.0; 4]);
-            f32::step(3 - s, &mut f, &[0.25; 4], &[2.0; 4]);
-        }
-        f32::ascale(true, &mut f);
-        f32::scale(true, &mut f);
-        assert!(f.iter().all(|v| (v - 1.5).abs() < 1e-5));
     }
 }

@@ -1,5 +1,3 @@
-//! Part 2 forward component and point transforms, and their marker segments.
-
 use rayon::prelude::*;
 
 use super::dwt;
@@ -10,75 +8,42 @@ use crate::decode::geom::{self, Tree};
 use crate::decode::{Component, Image};
 use crate::error::{Error, Result};
 
-/// Part 2 (ISO/IEC 15444-2) coding extensions.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Extensions {
-    /// Multiple component transform.
     pub mct: Option<Mct>,
-    /// Further component transform stages, applied in order after `mct`. Every stage before
-    /// the last must be reversible, since the next one takes integers.
     pub mct_stages: Vec<Mct>,
-    /// Point transform the decoder applies last, to every component.
     pub nlt: Option<NltKind>,
-    /// DC offset per component, in place of the level shift; with a component transform they
-    /// go in its offset array.
     pub dco: Vec<i32>,
-    /// Wavelet kernel in place of 5/3 or 9/7; its reversibility must match the coding.
     pub kernel: Option<Atk>,
-    /// Split of each decomposition level, first level first: 1 both ways, 2 horizontal, 3 vertical.
     pub splits: Vec<u8>,
-    /// Further splits of the detail subbands.
     pub detail_splits: Option<DetailSplits>,
-    /// Selective bypass from the second (1), third (2) or fourth (3) bit-plane instead of the fifth.
     pub bypass: u8,
-    /// Single sample overlap (T.801 I.3): the wavelet runs on cells of `2^x` by `2^y` samples
-    /// of each tile-component that share their edge rows and columns, each cell on its own.
     pub sso: Option<(u8, u8)>,
-    /// Tiles that overlap their neighbours by one column and one row (T.801 I.4): whether each
-    /// reaches right rather than left, and down rather than up. The tile size must be a multiple
-    /// of `2^levels` and of the sub-sampling, and the tile origin one more than such a multiple
-    /// in a direction that reaches left or up, a multiple in the other.
     pub tile_overlap: Option<(bool, bool)>,
-    /// Trellis coded quantisation (T.801 Annex D) of irreversible codings with the classic block
-    /// coder.
     pub trellis: bool,
 }
 
-/// Further splits of the detail subbands of each decomposition level (arbitrary decomposition).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DetailSplits {
-    /// Split depth per decomposition level, first level first, the last repeating: 1 leaves the
-    /// detail subbands whole, 2 and 3 split them once or twice more.
     pub depth: Vec<u8>,
-    /// Split of each detail subband in turn, depth first: 0 none, 1 both ways, 2 horizontal,
-    /// 3 vertical. Empty splits each one both ways down to its depth.
     pub splits: Vec<u8>,
 }
 
-/// Multiple component transform on a collection of components.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mct {
-    /// Transform.
     pub kind: MctKind,
-    /// Components it applies to, in order; empty for all.
     pub components: Vec<usize>,
 }
 
-/// Multiple component transform type.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MctKind {
-    /// Irreversible decorrelation by the rows of this forward matrix.
     Matrix(Vec<Vec<f64>>),
-    /// Reversible decorrelation by n + 1 rows of integer lifting coefficients, as signalled.
     Lifting(Vec<Vec<i32>>),
-    /// Prediction of each component from those before it; reversible under lossless coding.
     Dependency,
-    /// Wavelet across components with this many levels: 5/3 under lossless coding, else 9/7.
     Wavelet(u8),
 }
 
 impl Extensions {
-    /// No extension is used.
     pub fn is_empty(&self) -> bool {
         *self == Extensions::default()
     }
@@ -205,8 +170,6 @@ pub(crate) fn prepare(
     Ok(out)
 }
 
-/// Every split code the decomposition reads, level by level, so that no decoder has to extend
-/// a short list.
 fn full_structure(levels: u8, dfs: &[u8], d: &DetailSplits) -> Vec<u8> {
     fn put(t: &Tree, depth: u8, max: u8, out: &mut Vec<u8>) {
         if depth >= max {
@@ -506,8 +469,6 @@ struct Forward {
     array: Option<(u16, Vec<u8>)>,
 }
 
-/// Applies one forward stage as MCC `stage`, with its arrays from index `base + 1` on, and
-/// returns the last array index it used.
 fn mct(
     out: &mut Prepared,
     m: &Mct,
@@ -959,8 +920,6 @@ fn wavelet(x: Vec<Vec<i64>>, levels: u8, reversible: bool) -> Forward {
         array: None,
     }
 }
-/// Trellis coded quantisation of a code-block (T.801 D.3): the indices of `block`, in raster
-/// order `w` wide, whose reconstruction by D.4.1 at trellis step `delta` comes closest to it.
 pub(crate) fn trellis(block: &[f32], w: usize, delta: f64) -> Vec<i32> {
     use crate::decode::image::{scan_order, tcq_value};
     let order = scan_order(w, block.len() / w.max(1));

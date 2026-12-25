@@ -1,26 +1,15 @@
-//! Tag trees as the decoder reads them (T.800 B.10.2). A precinct's band has two, for inclusion and
-//! for missing bit-planes, over the same leaves: they share one set of nodes.
-
 use super::bits::BitReader;
 use super::carve::Carved;
 use crate::error::Result;
 
-/// A node of the two trees: for each, its value once known (else `u32::MAX`) and the bound
-/// it is known to reach.
 pub(crate) type Node = [[u32; 2]; 2];
 
-/// A node nothing is known of.
 const UNREAD: Node = [[u32::MAX, 0]; 2];
 
-/// Trees of one or two leaves keep their nodes in place.
 const FEW: usize = 3;
 
-/// Levels of a tree at most: a side of 2^32 leaves.
 const LEVELS: usize = 34;
 
-/// The nodes of a tree. A picture cut into small precincts has bands of a block or two by
-/// the ten thousand, and a heap block for the three nodes of each costs more than reading
-/// them does.
 #[derive(Debug, Clone)]
 enum Nodes {
     Few([Node; FEW]),
@@ -34,17 +23,13 @@ impl Default for Nodes {
 }
 
 #[derive(Debug, Clone, Default)]
-/// The two tag trees of a precinct's band.
 pub(crate) struct TagTree {
     w: usize,
     h: usize,
-    /// The leaves first, then each level above.
     nodes: Nodes,
 }
 
 impl TagTree {
-    /// A tree of `width` by `height` leaves, its nodes in a list from `spare`, whatever that
-    /// held, when they do not fit in place.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn with(spare: impl FnOnce() -> Vec<Node>, width: usize, height: usize) -> TagTree {
         let list = |count, node| {
@@ -56,7 +41,6 @@ impl TagTree {
         TagTree::carved(list, width, height)
     }
 
-    /// [`TagTree::with`], its nodes in a list `carve(count, node)` makes.
     pub fn carved(
         carve: impl FnOnce(usize, Node) -> Carved<Node>,
         width: usize,
@@ -86,7 +70,6 @@ impl TagTree {
     }
 
     #[inline]
-    /// The nodes from the leaf at (`x`, `y`) to the root, and how many they are.
     fn path(&self, x: usize, y: usize, out: &mut [usize; LEVELS]) -> usize {
         let (mut w, mut h, mut start, mut k) = (self.w, self.h, 0, 0);
         loop {
@@ -101,8 +84,6 @@ impl TagTree {
         }
     }
 
-    /// Reads what the header says of the leaf at (`x`, `y`) of tree `tree` up to `threshold`; true
-    /// if its value is below it.
     pub fn decode(
         &mut self,
         tree: usize,
@@ -149,7 +130,6 @@ impl TagTree {
         Ok(nodes[leaf][tree][0] < threshold)
     }
 
-    /// The value of a leaf, `u32::MAX` while it is not known.
     pub fn value(&self, tree: usize, x: usize, y: usize) -> u32 {
         let nodes: &[Node] = match &self.nodes {
             Nodes::Few(n) => n,

@@ -1,7 +1,3 @@
-//! Classic code-block coding (T.800 Annex D): the three passes over each bit-plane through the scan
-//! the decoder shares, every termination and bypass mode, and the distortion each pass takes off
-//! for rate control.
-
 use super::block::Src;
 #[cfg(not(target_arch = "aarch64"))]
 use super::census::{transpose_bytes, transpose8};
@@ -26,7 +22,6 @@ pub(crate) struct CodedBlock {
 }
 
 impl CodedBlock {
-    /// The block's bytes, wherever they are kept.
     pub fn bytes(&self) -> &[u8] {
         &self.data
     }
@@ -36,9 +31,6 @@ impl CodedBlock {
     }
 }
 
-/// A code-block to code. Under bypass, passes from `first` on are raw. With `stop`, passes
-/// carry distortions and coding ends once the last three passes together fall below that
-/// slope and the expected gain of the next bit-plane does too. At most `limit` passes are coded.
 #[derive(Clone, Copy)]
 pub(crate) struct Input<'a> {
     pub width: usize,
@@ -96,9 +88,6 @@ const LANES: usize = 4;
 const FRAC: u32 = 4;
 const UNIT: i32 = 14;
 
-/// Expected gains of a significance and a refinement decision by four bits under the plane, for
-/// samples given as the points a decoder reconstructed: their bits under its last plane are no
-/// information.
 const fn gains() -> [[i32; 2 << FRAC]; 2] {
     let mut t = [[0; 2 << FRAC]; 2];
     let unit = (1 << UNIT) as f64;
@@ -115,7 +104,6 @@ const fn gains() -> [[i32; 2 << FRAC]; 2] {
 
 static GAIN: [[i32; 2 << FRAC]; 2] = gains();
 
-/// [`GAIN`] of bit `p` of a magnitude `e` with eight fraction bits, in squared steps.
 fn table(t: usize, e: u64, p: u32) -> f64 {
     GAIN[t][(e >> (p + 8 - FRAC)) as usize & ((2 << FRAC) - 1)] as f64
         * 2f64.powi(2 * p as i32 - UNIT)
@@ -197,11 +185,7 @@ const fn sc_table() -> [u8; 256] {
     t
 }
 
-/// Zero coding contexts by orientation, indexed by the significance of the neighbours NW, N,
-/// NE, W, E, SW, S, SE in bits 0 to 7.
 static ZC8: [[u8; 256]; 4] = zc_tables();
-/// Sign coding context and flip in bit 7, indexed by significance and sign of W, E, N, S in
-/// bit pairs.
 static SC8: [u8; 256] = sc_table();
 
 #[cfg(target_arch = "x86_64")]
@@ -219,8 +203,6 @@ const fn zc45() -> [[u8; 64]; 4] {
     t
 }
 
-/// [`zc`] by the counts in bits: diagonals in bits 0 to 2, vertical in 3 and 4, horizontal in
-/// 5 and 6.
 #[cfg(any(
     target_arch = "aarch64",
     target_arch = "x86_64",
@@ -250,7 +232,6 @@ const fn zc128() -> [[u8; 128]; 4] {
 ))]
 static ZC128: [[u8; 128]; 4] = zc128();
 
-/// [`SC25`] by `8 a + b`, with `a` and `b` the horizontal and vertical polarities plus two.
 #[cfg(any(
     target_arch = "aarch64",
     target_arch = "x86_64",
@@ -286,10 +267,8 @@ const fn sc25() -> [u8; 64] {
     t
 }
 
-/// [`ZC8`] indexed by 15 h + 5 v + d.
 #[cfg(target_arch = "x86_64")]
 static ZC45: [[u8; 64]; 4] = zc45();
-/// [`SC8`] indexed by 12 + 5 h + v, with h and v the summed polarities.
 #[cfg(any(
     target_arch = "x86_64",
     target_arch = "aarch64",
@@ -297,14 +276,12 @@ static ZC45: [[u8; 64]; 4] = zc45();
 ))]
 static SC25: [u8; 64] = sc25();
 
-/// Most decision bytes a stripe of 64 columns can give, and eight for a vector store past them.
 const STRIPE: usize = 648;
 
 fn spread(m: u64) -> u64 {
     m | m << 1 | m >> 1
 }
 
-/// Bit-plane rows of a block at most 64 samples wide; bit `x` of a word is column `x`.
 #[derive(Default)]
 struct Rows {
     w: usize,
@@ -322,12 +299,9 @@ struct Rows {
     #[cfg(target_arch = "x86_64")]
     avx2: bool,
     pi: Vec<u64>,
-    /// Where the repeat tokens of the decision list begin, in order.
     toks: Vec<u32>,
 }
 
-/// Writes `n` run-mode decisions of zero, at most 64, at `k` of the decision list `out` as a
-/// repeat token, or adds them to the token the list ends with there; returns the new end.
 fn zeros(out: &mut [u8], mut k: usize, toks: &mut Vec<u32>, mut n: usize) -> usize {
     if let Some(&t) = toks.last().filter(|&&t| t as usize + 2 == k) {
         let count = &mut out[t as usize + 1];
@@ -347,8 +321,6 @@ fn zeros(out: &mut [u8], mut k: usize, toks: &mut Vec<u32>, mut n: usize) -> usi
     k
 }
 
-/// Makes room in the decision list for a stripe from `k`, zeroed some stripes ahead so that
-/// most stripes find it there.
 #[inline(always)]
 fn room(dec: &mut Vec<u8>, k: usize) {
     #[cold]
@@ -361,8 +333,6 @@ fn room(dec: &mut Vec<u8>, k: usize) {
     }
 }
 
-/// Leaves the last decision of a pass a byte of its own, for the mark that ends the pass:
-/// a token the list ends with gives it up.
 fn stand_alone(dec: &mut Vec<u8>, toks: &mut Vec<u32>) {
     let Some(&t) = toks.last().filter(|&&t| t as usize + 2 == dec.len()) else {
         return;
@@ -381,8 +351,6 @@ fn stand_alone(dec: &mut Vec<u8>, toks: &mut Vec<u32>) {
     }
 }
 
-/// Context bytes of one stripe, by row and column.
-/// Context bytes of one stripe, column by column: index `4 x + r`.
 struct Bytes {
     z: [u8; 256],
     g: [u8; 256],
@@ -395,8 +363,6 @@ impl Bytes {
     };
 }
 
-/// Neighbour masks of row `r` of a stripe: significance of NW, N, NE, W, E, SW, S, SE, and
-/// significance and sign of W, E, N, S in pairs.
 fn around(r: usize, early: &[u64; 6], late: &[u64; 6], neg: &[u64; 6]) -> ([u64; 8], [u64; 8]) {
     let (ae, me, ml, bl) = (early[r], early[r + 1], late[r + 1], late[r + 2]);
     let nb = [
@@ -423,7 +389,6 @@ fn around(r: usize, early: &[u64; 6], late: &[u64; 6], neg: &[u64; 6]) -> ([u64;
     (nb, sv)
 }
 
-/// Spreads bit `i` of a byte to bit `4 i`.
 static SPREAD: [u32; 256] = {
     let mut t = [0; 256];
     let mut i = 0;
@@ -438,7 +403,6 @@ static SPREAD: [u32; 256] = {
     t
 };
 
-/// Spreads bit `i` of a byte to byte `i`.
 static BYTES: [u64; 256] = {
     let mut t = [0; 256];
     let mut i = 0;
@@ -453,7 +417,6 @@ static BYTES: [u64; 256] = {
     t
 };
 
-/// Table index bytes of columns `8 c..8 c + 8`: bit `j` of byte `x` is bit `8 c + x` of `m[j]`.
 fn octet(m: &[u64; 8], c: usize) -> u64 {
     let mut v = 0;
     for (j, &w) in m.iter().enumerate() {
@@ -462,7 +425,6 @@ fn octet(m: &[u64; 8], c: usize) -> u64 {
     v
 }
 
-/// Bits `16 k..16 k + 16` of the rows of `m`, column by column: bit `4 x + r`.
 fn weave(m: &[u64; 4], k: usize) -> u64 {
     let mut v = 0;
     for (r, &w) in m.iter().enumerate() {
@@ -558,7 +520,6 @@ impl Rows {
         }
     }
 
-    /// Picks the vector unit the kernels run on.
     fn detect(&mut self) {
         #[cfg(target_arch = "x86_64")]
         {
@@ -583,7 +544,6 @@ impl Rows {
         v.get(y).copied().unwrap_or(0)
     }
 
-    /// The row below a stripe of `n` rows starting at `y0`, as the stripe sees it.
     fn below(&self, v: &[u64], y0: usize, n: usize) -> u64 {
         if n == 4 && !self.causal {
             self.row(v, y0 + 4)
@@ -592,9 +552,6 @@ impl Rows {
         }
     }
 
-    /// Context bytes of the coded samples of a stripe of `n` rows. Index 0 and `n + 1` of
-    /// `early`, `late` and `neg` are the rows above and below; `early` is the significance of
-    /// samples visited before, `late` of samples visited after.
     #[allow(clippy::too_many_arguments)]
     fn contexts(
         &self,
@@ -848,10 +805,6 @@ impl Rows {
         dec.truncate(k);
     }
 
-    /// Distortion reduction of the pass just coded, from integer squared-error sums: of the
-    /// magnitudes when `reversible`, of the magnitudes and their eight fraction bits otherwise,
-    /// so that the passes of a block add up to its whole reduction at any depth; by [`GAIN`]
-    /// for samples that are reconstruction points (`recon`).
     fn dist(
         &self,
         kind: u32,
@@ -908,10 +861,6 @@ impl Rows {
     }
 }
 
-/// Writes the decision bytes of a stripe of `w` columns in scan order from `k` and returns the
-/// end. `code` marks the samples with a zero coding or refinement decision, `sgn` those followed
-/// by a sign, `run` the columns coded in run mode. With `toks`, sixteen columns that are all
-/// runs of four zeros go in as a repeat token.
 #[allow(clippy::too_many_arguments)]
 fn emit(
     out: &mut [u8],
@@ -975,8 +924,6 @@ fn emit(
     k
 }
 
-/// Decision bytes of 16 columns, positions `4 x + r`: `lone` marks zero coding or refinement
-/// decisions, `s` signs, `at` row 0 of run mode columns.
 fn group(out: &mut [u8], mut k: usize, z: &[u8], g: &[u8], lone: u64, s: u64, at: u64) -> usize {
     let mut m = lone | at;
     while m != 0 {
@@ -1013,8 +960,6 @@ impl<S, M: Copy + Into<u64>> Enc<'_, S, M> {
         d * d
     }
 
-    /// Squared-error reduction, in squared steps, of telling bit `plane` of sample `i` that is
-    /// `fresh` there or refined, from its magnitude and eight fraction bits.
     #[inline(always)]
     fn gain(&self, fresh: bool, i: usize, plane: u32) -> f64 {
         if self.recon {
@@ -1096,8 +1041,6 @@ struct PassRec {
     dist: f64,
 }
 
-/// Coder state of one block. Each MQ pass is first scanned into `dec`, one byte per decision
-/// (context in bits 0..5, decision in bit 7), then arithmetic coded alongside other blocks.
 #[derive(Default)]
 struct Block {
     flags: Flags,
@@ -1106,8 +1049,6 @@ struct Block {
     whole: bool,
     ends: Vec<u32>,
     mag: Vec<u32>,
-    /// Magnitudes beyond 32 bits, in place of `mag` while `deep`; such blocks take the
-    /// flags route.
     long: Vec<u64>,
     deep: bool,
     neg: Vec<u8>,
@@ -1117,9 +1058,7 @@ struct Block {
     raw: RawEncoder,
     dec: Vec<u8>,
     at: usize,
-    /// Tokens of `rows.toks` behind `at`.
     tok: usize,
-    /// Decision indices at the end of each non-empty pass when `whole`, in order.
     end_marks: Vec<u32>,
     end_i: usize,
     seg: Vec<PassRec>,
@@ -1130,7 +1069,6 @@ struct Block {
     stop: f64,
     rated: bool,
     reversible: bool,
-    /// Samples are the points a decoder reconstructed.
     recon: bool,
     pass_no: u32,
     total: u32,
@@ -1148,7 +1086,6 @@ thread_local! {
     static SCRATCH: std::cell::RefCell<Vec<Block>> = std::cell::RefCell::default();
 }
 
-/// Codes one block; see [`Input`] for the parameters.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn encode_block(
     width: usize,
@@ -1173,9 +1110,6 @@ pub(crate) fn encode_block(
     encode_blocks(&[input]).pop().expect("one block")
 }
 
-/// Codes blocks; blocks coded to their last pass have the arithmetic coding of up to four
-/// interleaved, blocks that may stop early are coded one at a time. The output of each block
-/// does not depend on the batch.
 pub(crate) fn encode_blocks(inputs: &[Input]) -> Vec<CodedBlock> {
     SCRATCH.with(|s| {
         let mut lanes = s.borrow_mut();
@@ -1233,8 +1167,6 @@ fn run(lanes: &mut [Block], inputs: &[Input]) -> Vec<CodedBlock> {
     out
 }
 
-/// Codes one decision of each lane in turn until a lane is down to the last decision of its
-/// pass; returns that lane.
 #[inline(never)]
 fn burst<const N: usize>(lanes: Result<[&mut Block; N], std::slice::GetDisjointMutError>) -> usize {
     let mut lanes = lanes.expect("distinct lanes");
@@ -1527,9 +1459,6 @@ impl Block {
         true
     }
 
-    /// Scans the first pass with MQ decisions; a block whose passes all form one MQ codeword
-    /// with fixed contexts and a fixed pass count is scanned whole, its pass ends marked by
-    /// [`END`]. False once the block is complete.
     fn begin(&mut self) -> bool {
         let style = self.style();
         let last = self.total - 1;
@@ -1575,7 +1504,6 @@ impl Block {
         true
     }
 
-    /// Terminates a block scanned whole once all its decisions are coded.
     fn seal(&mut self) {
         let mut ends = self.ends.iter();
         let (mut count, mut before) = (0, 0);
@@ -1592,8 +1520,6 @@ impl Block {
         self.seg.clear();
     }
 
-    /// Scans passes up to the next one with MQ decisions, completing raw and empty passes on
-    /// the way; false once the block is complete.
     fn scan(&mut self) -> bool {
         loop {
             (self.kind, self.plane) = if self.pass_no == 0 {
@@ -1630,8 +1556,6 @@ impl Block {
         }
     }
 
-    /// Scans the current pass into `dec`, or straight into the raw coder when `raw`, and
-    /// returns its distortion reduction.
     fn pass(&mut self, raw: bool, dec: &mut Vec<u8>) -> f64 {
         // Tokens are found by where they lie in the list: a list begun anew has none.
         if dec.is_empty() {
@@ -1706,7 +1630,6 @@ impl Block {
         }
     }
 
-    /// Codes the last decision of the pass, noting the shift count before it.
     fn last(&mut self) {
         let s = self.dec[self.at];
         self.before = self.mq.r.shifts();
@@ -1715,7 +1638,6 @@ impl Block {
         self.count += self.dec.len();
     }
 
-    /// Closes the pass once its decisions are coded; true at the end of the block.
     fn finish(&mut self) -> bool {
         let pass_no = self.pass_no;
         self.pass_no += 1;
@@ -1824,8 +1746,6 @@ fn shorts(values: &[i16], mag: &mut [u32], neg: &mut [u8]) -> u32 {
     }
 }
 
-/// Magnitudes and signs of samples quantised as [`Src::Quant`] holds them, and their fractions
-/// where asked for; returns the OR of the magnitudes.
 fn quants(values: &[i16], mag: &mut [u32], neg: &mut [u8], frac: Option<&mut [u8]>) -> u32 {
     let mut max = 0;
     for ((m, n), &v) in mag.iter_mut().zip(neg.iter_mut()).zip(values) {
@@ -1840,8 +1760,6 @@ fn quants(values: &[i16], mag: &mut [u32], neg: &mut [u8], frac: Option<&mut [u8
     max
 }
 
-/// Magnitudes and signs of `values` scaled by `inv`, and their fractions where asked for;
-/// returns the OR of the magnitudes.
 fn floats(
     values: &[f32],
     inv: f64,
@@ -1884,7 +1802,6 @@ fn floats(
     max
 }
 
-/// Expected distortion reduction of coding bit-plane `p`, from the magnitudes alone.
 fn expected<M: Copy + Into<u64>>(mag: &[M], p: u32) -> f64 {
     let (mut fresh, mut known) = (0u32, 0u32);
     for &m in mag {
@@ -1942,8 +1859,6 @@ mod neon {
     use super::{Bytes, CX_RUN, CX_UNIFORM, SC64, ZC128, around};
     use std::arch::aarch64::*;
 
-    /// Byte `k` of the 64-byte table of eight words that byte `i` of transposed word pair `j`
-    /// starts from.
     static GATHER: [[u8; 16]; 4] = {
         let mut t = [[0; 16]; 4];
         let mut j = 0;
@@ -1958,7 +1873,6 @@ mod neon {
         t
     };
 
-    /// Each 8x8 bit matrix of the two words, a row a byte, transposed.
     #[inline(always)]
     fn transpose(x: uint64x2_t) -> uint64x2_t {
         // SAFETY: NEON is part of every aarch64 target.
@@ -1981,7 +1895,6 @@ mod neon {
         }
     }
 
-    /// The 64 bytes whose bit `k` is bit `x` of `m[k]`, byte `x` of them, sixteen a vector.
     #[inline(always)]
     fn bytes_of(m: &[u64; 8]) -> [uint8x16_t; 4] {
         // SAFETY: `m` and GATHER hold 64 bytes each.
@@ -2000,7 +1913,6 @@ mod neon {
         }
     }
 
-    /// Four masks summed in bits: bits 0, 1 and 2 of the count in each column.
     #[inline(always)]
     fn sum4(x: [u64; 4]) -> [u64; 3] {
         let (a, b) = (x[0] ^ x[1], x[2] ^ x[3]);
@@ -2010,8 +1922,6 @@ mod neon {
         [a ^ b, y ^ c, ac & bc | y & c]
     }
 
-    /// Sign coding bytes of a row of 64 columns from its significance and sign masks `sv` (as
-    /// [`super::around`] gives them) and its own signs `neg`, in bit 7.
     #[inline(always)]
     fn sign_coding(tab: uint8x16x4_t, sv: &[u64; 8], neg: u64, raw: bool) -> [uint8x16_t; 4] {
         let pair = |k: usize| (sv[k] & !sv[k + 1], !(sv[k] & sv[k + 1]));
@@ -2029,9 +1939,6 @@ mod neon {
         }
     }
 
-    /// Zero coding bytes of a row of 64 columns from its neighbour masks `nb` (as
-    /// [`super::around`] gives them) and decisions `d`: the neighbours are counted in bits
-    /// sixty-four columns at once, and the counts looked up in [`ZC128`].
     #[inline(always)]
     fn zero_coding(tab: &[uint8x16x4_t; 2], nb: &[u64; 8], d: u64) -> [uint8x16_t; 4] {
         let [nw, n, ne, w, e, sw, s, se] = *nb;
@@ -2118,8 +2025,6 @@ mod neon {
         max
     }
 
-    /// [`super::floats`] four samples at a time; `None` if a magnitude is not a number or does
-    /// not fit 32 bits.
     #[target_feature(enable = "neon")]
     pub(super) fn floats(
         values: &[f32],
@@ -2199,7 +2104,6 @@ mod neon {
         }
     }
 
-    /// The bits of `m` spread to the even bits of 128.
     fn spread(m: u64) -> u128 {
         let mut x = m as u128;
         x = (x | x << 32) & 0x0000_0000_FFFF_FFFF_0000_0000_FFFF_FFFF;
@@ -2210,7 +2114,6 @@ mod neon {
         (x | x << 1) & 0x5555_5555_5555_5555_5555_5555_5555_5555
     }
 
-    /// For each byte of mask, the places of its set bits in order, then any.
     static PACK: [u64; 256] = {
         let mut t = [0u64; 256];
         let mut m = 0;
@@ -2229,9 +2132,6 @@ mod neon {
         t
     };
 
-    /// [`super::group`] a column at a time: the zero coding byte of each `lone` sample and the
-    /// sign byte of each of `s` packed by a table shuffle, after the run decisions of a run mode
-    /// column.
     #[target_feature(enable = "neon")]
     pub(super) fn group(out: &mut [u8], z: &[u8], g: &[u8], lone: u64, s: u64, at: u64) -> usize {
         let keep = spread(lone) | spread(s & lone) << 1;
@@ -2280,7 +2180,6 @@ mod neon {
         k
     }
 
-    /// [`super::Rows::contexts`] on 16 columns at a time, the tables looked up whole.
     #[allow(clippy::too_many_arguments)]
     #[target_feature(enable = "neon")]
     pub(super) fn contexts(
@@ -2347,14 +2246,11 @@ mod neon {
     }
 }
 
-/// The context kernel for WebAssembly's vector unit and for Intel processors with SSE4.1 and
-/// no AVX2.
 #[cfg(any(target_feature = "simd128", target_arch = "x86_64"))]
 mod narrow {
     use super::{Bytes, CX_RUN, CX_UNIFORM, SC64, ZC128, around};
     use crate::encode::unit::*;
 
-    /// The bits of `m` spread to the even bits of a word.
     fn spread(m: u32) -> u64 {
         let mut x = m as u64;
         x = (x | x << 16) & 0x0000_FFFF_0000_FFFF;
@@ -2364,7 +2260,6 @@ mod narrow {
         (x | x << 1) & 0x5555_5555_5555_5555
     }
 
-    /// For each byte of mask, the places of its set bits in order, then any.
     static PACK: [u64; 256] = {
         let mut t = [0u64; 256];
         let mut m = 0;
@@ -2383,13 +2278,6 @@ mod narrow {
         t
     };
 
-    /// [`super::group`] a column at a time: the zero coding byte of each `lone` sample and the
-    /// sign byte of each of `s` packed by a table shuffle, after the run decisions of a run mode
-    /// column.
-    ///
-    /// # Safety
-    ///
-    /// On an Intel processor, one with SSE4.1 and SSSE3.
     #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sse4.1,ssse3"))]
     pub(super) unsafe fn group(
         out: &mut [u8],
@@ -2442,8 +2330,6 @@ mod narrow {
         k
     }
 
-    /// Byte `k` of the 64-byte table of eight words that byte `i` of transposed word pair `j`
-    /// starts from.
     static GATHER: [[u8; 16]; 4] = {
         let mut t = [[0; 16]; 4];
         let mut j = 0;
@@ -2458,7 +2344,6 @@ mod narrow {
         t
     };
 
-    /// A 64-byte table in four vectors.
     #[inline]
     #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sse4.1,ssse3"))]
     fn table(t: &[u8]) -> [v128; 4] {
@@ -2466,8 +2351,6 @@ mod narrow {
         std::array::from_fn(|k| unsafe { v128_load(t[16 * k..16 * k + 16].as_ptr().cast()) })
     }
 
-    /// The bytes of a 64-byte table at `i`, and nothing where `i` is 64 or more: each quarter
-    /// answers the indices that are its own and gives nothing for the rest.
     #[inline]
     #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sse4.1,ssse3"))]
     fn lookup(tab: &[v128; 4], i: v128) -> v128 {
@@ -2475,7 +2358,6 @@ mod narrow {
         v128_or(v128_or(at(0), at(1)), v128_or(at(2), at(3)))
     }
 
-    /// Each 8x8 bit matrix of the two words, a row a byte, transposed.
     #[inline]
     #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sse4.1,ssse3"))]
     fn transpose(x: v128) -> v128 {
@@ -2488,7 +2370,6 @@ mod narrow {
         step(x, 28, 0x0000_0000_F0F0_F0F0)
     }
 
-    /// The 64 bytes whose bit `k` is bit `x` of `m[k]`, byte `x` of them, sixteen a vector.
     #[inline]
     #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sse4.1,ssse3"))]
     fn bytes_of(m: &[u64; 8]) -> [v128; 4] {
@@ -2500,7 +2381,6 @@ mod narrow {
         }
     }
 
-    /// Four masks summed in bits: bits 0, 1 and 2 of the count in each column.
     #[inline]
     #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sse4.1,ssse3"))]
     fn sum4(x: [u64; 4]) -> [u64; 3] {
@@ -2511,8 +2391,6 @@ mod narrow {
         [a ^ b, y ^ c, ac & bc | y & c]
     }
 
-    /// Sign coding bytes of a row of 64 columns from its significance and sign masks `sv` (as
-    /// [`super::around`] gives them) and its own signs `neg`, in bit 7.
     #[inline]
     #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sse4.1,ssse3"))]
     fn sign_coding(tab: &[v128; 4], sv: &[u64; 8], neg: u64, raw: bool) -> [v128; 4] {
@@ -2528,9 +2406,6 @@ mod narrow {
         })
     }
 
-    /// Zero coding bytes of a row of 64 columns from its neighbour masks `nb` (as
-    /// [`super::around`] gives them) and decisions `d`: the neighbours are counted in bits
-    /// sixty-four columns at once, and the counts looked up in [`ZC128`].
     #[inline]
     #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sse4.1,ssse3"))]
     fn zero_coding(tab: &[[v128; 4]; 2], nb: &[u64; 8], d: u64) -> [v128; 4] {
@@ -2548,11 +2423,6 @@ mod narrow {
         })
     }
 
-    /// Writes byte `x` of each of the four vectors in turn, for each `x`.
-    ///
-    /// # Safety
-    ///
-    /// `out` addresses 64 bytes.
     #[inline]
     #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sse4.1,ssse3"))]
     unsafe fn weave(v: [v128; 4], out: *mut u8) {
@@ -2570,11 +2440,6 @@ mod narrow {
         }
     }
 
-    /// [`super::Rows::contexts`] on 16 columns at a time, the tables looked up whole.
-    ///
-    /// # Safety
-    ///
-    /// On an Intel processor, one with SSE4.1 and SSSE3.
     #[allow(clippy::too_many_arguments)]
     #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sse4.1,ssse3"))]
     pub(super) unsafe fn contexts(
@@ -2623,12 +2488,6 @@ mod narrow {
         }
     }
 
-    /// [`super::floats`] four samples at a time; `None` if a magnitude is not a number or does
-    /// not fit 31 bits.
-    ///
-    /// # Safety
-    ///
-    /// On an Intel processor, one with SSE4.1 and SSSE3.
     #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sse4.1,ssse3"))]
     pub(super) unsafe fn floats(
         values: &[f32],
@@ -2765,7 +2624,6 @@ mod avx2 {
         max
     }
 
-    /// 0xFF in byte `i` where bit `i` of `m` is set.
     #[target_feature(enable = "avx2")]
     fn expand(m: u32) -> __m256i {
         let pick = _mm256_setr_epi8(
@@ -2782,7 +2640,6 @@ mod avx2 {
         _mm256_and_si256(expand(m), _mm256_set1_epi8(w))
     }
 
-    /// Bytes of `t` at indices below `16 n`.
     #[target_feature(enable = "avx2")]
     fn lookup(t: &[u8; 64], i: __m256i, n: usize) -> __m256i {
         let lo = _mm256_and_si256(i, _mm256_set1_epi8(15));
@@ -2800,7 +2657,6 @@ mod avx2 {
         r
     }
 
-    /// Stores four rows of 32 bytes column by column, byte `4 x + r`.
     #[target_feature(enable = "avx2")]
     fn columns(v: [__m256i; 4], out: &mut [u8]) {
         let a = _mm256_unpacklo_epi8(v[0], v[1]);
@@ -2826,7 +2682,6 @@ mod avx2 {
         }
     }
 
-    /// [`super::Rows::contexts`] on 32 columns at a time.
     #[allow(clippy::too_many_arguments)]
     #[target_feature(enable = "avx2")]
     pub(super) fn contexts(
@@ -2885,7 +2740,6 @@ mod avx512 {
     use super::{Bytes, CX_RUN, CX_UNIFORM, SC25, ZC45, around};
     use std::arch::x86_64::*;
 
-    /// Magnitudes and signs of 16-bit samples on AVX-512; returns OR of magnitudes.
     #[target_feature(enable = "avx512bw,avx512vl")]
     pub(super) unsafe fn shorts(values: &[i16], mag: &mut [u32], neg: &mut [u8]) -> u32 {
         let zero = _mm512_setzero_si512();
@@ -2923,7 +2777,6 @@ mod avx512 {
         top
     }
 
-    /// Bit-planes `lo..top` of a row of 64 samples into `bit[p * h]`, and its sign mask.
     #[target_feature(enable = "avx512bw,avx512vbmi")]
     pub(super) fn planes(
         row: &[u32; 64],
@@ -2953,8 +2806,6 @@ mod avx512 {
         }
     }
 
-    /// [`super::group`] by byte compression; `None` when a run mode column turns significant
-    /// in its first row, which has no free byte for the run decisions.
     #[target_feature(enable = "avx512bw,avx512vbmi,avx512vbmi2,bmi2")]
     pub(super) fn group(
         out: &mut [u8],
@@ -3007,8 +2858,6 @@ mod avx512 {
         Some(n + kb.count_ones() as usize)
     }
 
-    /// [`super::floats`] eight samples at a time; `None` if a magnitude is not a number or
-    /// does not fit 32 bits.
     #[target_feature(enable = "avx512bw,avx512vl")]
     pub(super) fn floats(
         values: &[f32],
@@ -3103,7 +2952,6 @@ mod avx512 {
         _mm512_mask_add_epi8(c, neg, c, flip)
     }
 
-    /// Stores four rows of bytes column by column, byte `4 x + r`.
     #[target_feature(enable = "avx512bw,avx512vbmi")]
     fn columns(v: [__m512i; 4], out: &mut [u8; 256]) {
         let a = _mm512_unpacklo_epi8(v[0], v[1]);
@@ -3132,7 +2980,6 @@ mod avx512 {
         }
     }
 
-    /// [`super::Rows::contexts`] on 64 columns at once.
     #[allow(clippy::too_many_arguments)]
     #[target_feature(enable = "avx512bw,avx512vbmi")]
     pub(super) fn contexts(
@@ -3218,7 +3065,6 @@ mod tests {
         }
     }
 
-    /// A decision list with its repeat tokens written out.
     fn spelled(dec: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         let mut i = 0;

@@ -1,6 +1,3 @@
-//! Folder runs: every file of a directory through one command, several at a time within a budget of
-//! memory.
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
@@ -10,8 +7,6 @@ use primejpeg::Document;
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 type Job = fn(&str, &str, &[&str]) -> Res<()>;
 
-/// The memory files in work may take together, by estimate: a file waits until there is room for
-/// it, and one larger than the whole budget runs alone.
 struct Budget {
     used: Mutex<u64>,
     freed: Condvar,
@@ -36,8 +31,6 @@ impl Budget {
     }
 }
 
-/// A file's estimated need: for a decode, its samples at eight bytes each and the file; else
-/// sixteen times the file's size.
 fn cost(cmd: &str, path: &Path) -> u64 {
     let size = std::fs::metadata(path).map_or(0, |m| m.len());
     if cmd != "decode" {
@@ -53,8 +46,6 @@ fn cost(cmd: &str, path: &Path) -> u64 {
         })
 }
 
-/// Runs `cmd` on every file of `--in-dir`, writing `--out-dir/<stem>.<--format>`; returns
-/// whether every file succeeded.
 pub fn run(cmd: &str, args: &[&str]) -> Res<bool> {
     let (mut input, mut output, mut format, mut memory) = (None, None, None, 2048u64);
     let mut rest = Vec::new();

@@ -1,4 +1,3 @@
-//! The WebAssembly binding: a `Decoder` over a file's bytes, and `encode`.
 #![cfg(target_arch = "wasm32")]
 
 use js_sys::{Array, Object, Reflect, Uint8Array, Uint16Array};
@@ -6,7 +5,6 @@ use primejpeg::Document;
 use primejpeg::api::{self, EncodeSettings, Output, Region, View};
 use wasm_bindgen::prelude::*;
 
-/// Threads for a build with shared memory (`+atomics`): web workers that take the pool's work.
 #[cfg(target_feature = "atomics")]
 mod pool {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -49,7 +47,6 @@ mod pool {
         start_workers(wasm_bindgen::module(), wasm_bindgen::memory(), count, ready)
     }
 
-    /// The body of a pool thread: runs what the pool sends until the pool is gone.
     #[wasm_bindgen(js_name = runWorker)]
     pub fn run_worker() {
         let Some(queue) = QUEUE.get() else { return };
@@ -63,9 +60,6 @@ mod pool {
     }
 }
 
-/// Starts threads for decoding, `count` of them or one per core, and resolves to the number
-/// in use. That is 1, with everything on the calling thread as before, unless this is a build
-/// with shared memory, called from a worker of a cross-origin isolated page.
 #[wasm_bindgen(js_name = initThreads)]
 pub fn init_threads(count: Option<u32>) -> js_sys::Promise {
     #[cfg(target_feature = "atomics")]
@@ -124,7 +118,6 @@ fn view_of(o: &JsValue) -> View {
 
 #[wasm_bindgen]
 #[derive(Debug)]
-/// Decoded samples with their shape.
 pub struct Image {
     pub width: u32,
     pub height: u32,
@@ -136,7 +129,6 @@ pub struct Image {
 #[wasm_bindgen]
 impl Image {
     #[wasm_bindgen(getter)]
-    /// The samples: a `Uint8Array` at 8 bits, a `Uint16Array` above.
     pub fn data(&self) -> JsValue {
         if self.bits == 8 {
             return Uint8Array::from(self.data.as_slice()).into();
@@ -152,7 +144,6 @@ impl Image {
     }
 }
 
-/// A metadata box as a plain object: `type` and its `text`, `values`, `regions` or `children`.
 fn meta_value(m: &primejpeg::jp2::Meta) -> JsValue {
     use primejpeg::jp2::Meta;
     match m {
@@ -211,7 +202,6 @@ fn meta_value(m: &primejpeg::jp2::Meta) -> JsValue {
     }
 }
 
-/// A metadata box from a plain object as [`meta_value`] gives them.
 fn meta_of(v: &JsValue) -> Result<primejpeg::jp2::Meta, JsError> {
     use primejpeg::jp2::{Meta, RegionDesc};
     let list = |name: &str| field(v, name).map(|a| Array::from(&a).iter().collect::<Vec<_>>());
@@ -265,7 +255,6 @@ fn object(fields: &[(&str, JsValue)]) -> JsValue {
 
 #[wasm_bindgen]
 #[derive(Debug)]
-/// A file's bytes, parsed once and decoded as often as views are asked for.
 pub struct Decoder {
     data: Vec<u8>,
     doc: Document,
@@ -318,7 +307,6 @@ impl Decoder {
         ])
     }
 
-    /// The file's top-level metadata boxes, in order, as plain objects.
     pub fn metadata(&self) -> Array {
         match primejpeg::jp2::is_jp2(&self.data) {
             true => primejpeg::jp2::Jp2::parse(&self.data)
@@ -328,9 +316,6 @@ impl Decoder {
         }
     }
 
-    /// The file with its metadata changed: each change is `{remove: n}`, `{replace: n, item}`
-    /// or `{add: item}`, `n` counting the boxes [`Decoder::metadata`] lists and `item` one such
-    /// box. Removed boxes become free space and new ones go at the end, so nothing else moves.
     pub fn edit(&self, changes: Array) -> Result<Vec<u8>, JsError> {
         use primejpeg::jp2::{MetaEdit, edit_metadata, meta_box};
         let bytes = |v: JsValue| -> Result<Vec<u8>, JsError> {

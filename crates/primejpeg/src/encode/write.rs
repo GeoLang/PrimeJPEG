@@ -1,7 +1,3 @@
-//! The encoder's codestream writer: main and tile-part headers, packets in progression order with
-//! the code-blocks' bytes borrowed until the last copy, pointer and packed-header marker segments,
-//! and the JP2 wrapper.
-
 use super::t2::{self, BandBlocks, BandState};
 use super::{Options, Packed, Plan, Quant, Tile, TilePartSplit};
 use crate::codestream::{ComponentCoding, PocEntry, Progression, markers};
@@ -11,17 +7,14 @@ use crate::error::{Error, Result};
 use rayon::prelude::*;
 use std::io::Write;
 
-/// Bytes of packet headers a PPM or PPT segment holds beside its index byte.
 const SEGMENT_DATA: usize = 65532;
 
-/// Appends a marker segment; its length field counts itself.
 pub(super) fn segment(out: &mut Vec<u8>, marker: u16, body: &[u8]) {
     out.extend_from_slice(&marker.to_be_bytes());
     out.extend_from_slice(&(body.len() as u16 + 2).to_be_bytes());
     out.extend_from_slice(body);
 }
 
-/// A component's number as marker segments hold it: a byte below 257 components, else two.
 fn component_index(body: &mut Vec<u8>, c: usize, count: usize) {
     if count < 257 {
         body.push(c as u8);
@@ -30,7 +23,6 @@ fn component_index(body: &mut Vec<u8>, c: usize, count: usize) {
     }
 }
 
-/// Sqcd and the step sizes after it (T.800 Tables A.28 to A.30).
 fn quant_body(body: &mut Vec<u8>, q: &Quant) {
     body.push((q.guard << 5) | q.style);
     for &(eps, mu) in &q.steps {
@@ -42,8 +34,6 @@ fn quant_body(body: &mut Vec<u8>, q: &Quant) {
     }
 }
 
-/// The SPcod or SPcoc parameters (T.800 Table A.15); with `dfs` the levels byte names the
-/// component's Part 2 decomposition instead.
 fn coding_body(body: &mut Vec<u8>, cc: &ComponentCoding, defined: bool, dfs: bool) {
     let levels = match cc.decomposition_index {
         Some(i) if dfs => 0x80 | i,
@@ -71,8 +61,6 @@ fn style_byte(cc: &ComponentCoding, defined: bool) -> u8 {
     u8::from(defined) | u8::from(cc.sxcod != 0) << 5
 }
 
-/// A packet length as PLT holds it: seven bits a byte, the top bit set on all but the last (T.800
-/// Table A.36).
 fn varlen(out: &mut Vec<u8>, v: u32) {
     let groups = (32 - v.leading_zeros()).div_ceil(7).max(1);
     for g in (0..groups).rev() {
@@ -81,7 +69,6 @@ fn varlen(out: &mut Vec<u8>, v: u32) {
     }
 }
 
-/// Spreads `tokens` over as many PPM or PPT segments as they need, numbered from `z` on.
 fn packed_segments(out: &mut Vec<u8>, marker: u16, tokens: &[Vec<u8>], z: &mut u32) -> Result<()> {
     let mut body: Vec<u8> = Vec::new();
     let mut flush = |body: &mut Vec<u8>, z: &mut u32| -> Result<()> {
@@ -118,7 +105,6 @@ fn packed_segments(out: &mut Vec<u8>, marker: u16, tokens: &[Vec<u8>], z: &mut u
     Ok(())
 }
 
-/// Progression order changes (T.800 Table A.32).
 fn poc_body(body: &mut Vec<u8>, entries: &[PocEntry], count: usize) {
     for e in entries {
         body.push(e.resolution_start);
@@ -138,9 +124,6 @@ fn poc_body(body: &mut Vec<u8>, entries: &[PocEntry], count: usize) {
     }
 }
 
-/// A tile-part's packets before they are copied out: the bytes made for it in `own`, the order they
-/// and the borrowed block bytes go in, the length of each packet for PLT, and the packet headers
-/// apart where they are packed.
 struct TilePart<'a> {
     tile: u16,
     part: usize,
@@ -152,18 +135,14 @@ struct TilePart<'a> {
     cuts: Vec<bool>,
 }
 
-/// Cut lists of a tile's blocks by component, resolution, precinct, band and block.
 type TileCuts = Vec<Vec<Vec<Vec<Vec<Vec<u32>>>>>>;
 
-/// Every tile-part with its header up to SOD.
 type Parts<'a> = Vec<(Vec<u8>, TilePart<'a>)>;
 
-/// The codestream's length: main header, tile-parts and EOC.
 fn length(head: &[u8], parts: &Parts) -> usize {
     head.len() + parts.iter().map(|(h, p)| h.len() + p.len).sum::<usize>() + 2
 }
 
-/// Tile-part bytes in order: a run of the part's own bytes, or block data borrowed from the plan.
 enum Piece<'a> {
     Own(usize),
     Body(&'a [u8]),
@@ -318,8 +297,6 @@ impl Plan {
         out
     }
 
-    /// Ccap15 of the CAP marker segment (T.814 A.3): the sets of T.814 clause 8 the codestream
-    /// belongs to, and in its low bits the bound on magnitudes.
     pub(super) fn ht_capabilities(&self, opts: &Options) -> u16 {
         let mut ccap = 0u16;
         let mut bound = 0u32;
@@ -372,7 +349,6 @@ impl Plan {
         ccap | p
     }
 
-    /// The marker segments of a tile's first tile-part: what differs from the main header.
     fn tile_header(&self, tile: &Tile, opts: &Options) -> Vec<u8> {
         let mut out = Vec::new();
         if let Some(cod) = &tile.cod {
@@ -420,9 +396,6 @@ impl Plan {
         out
     }
 
-    /// The packets of a tile in order, cut into tile-parts where the options ask. The headers of a
-    /// precinct's packets depend on one another, those of different precincts do not: each
-    /// precinct's are made on a thread of its own.
     fn tile_parts<'a>(
         &'a self,
         index: u16,
@@ -739,7 +712,6 @@ impl Plan {
         Ok(out)
     }
 
-    /// Writes the codestream to `out`, after `start` is given its length.
     pub(crate) fn write_to<W: Write + ?Sized>(
         &self,
         opts: &Options,
@@ -757,13 +729,11 @@ impl Plan {
         Ok(())
     }
 
-    /// Codestream length without copying packet bodies.
     pub(crate) fn size(&self, opts: &Options) -> Result<usize> {
         let (head, parts) = self.emit(opts)?;
         Ok(length(&head, &parts))
     }
 
-    /// Main header, then each tile-part's header up to SOD with the tile-part.
     fn emit(&self, opts: &Options) -> Result<(Vec<u8>, Parts<'_>)> {
         let tiles: Vec<Vec<TilePart>> = self
             .tiles
@@ -942,14 +912,12 @@ impl Plan {
     }
 }
 
-/// Appends a box: its length, type and contents.
 fn jbox(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
     out.extend_from_slice(&(body.len() as u32 + 8).to_be_bytes());
     out.extend_from_slice(kind);
     out.extend_from_slice(body);
 }
 
-/// `codestream` in a JP2 file whose boxes describe `image`.
 pub(crate) fn jp2(
     image: &Image,
     width: u32,
@@ -962,7 +930,6 @@ pub(crate) fn jp2(
     out
 }
 
-/// The JPX feature an enumerated colour space needs, none for those of JP2.
 fn jpx_space_feature(space: u32) -> Option<u16> {
     const FEATURES: [(u32, u16); 18] = [
         (0, 47),
@@ -987,7 +954,6 @@ fn jpx_space_feature(space: u32) -> Option<u16> {
     FEATURES.iter().find(|f| f.0 == space).map(|f| f.1)
 }
 
-/// A JP2 file up to the codestream of `length` bytes.
 pub(crate) fn jp2_head(
     image: &Image,
     width: u32,

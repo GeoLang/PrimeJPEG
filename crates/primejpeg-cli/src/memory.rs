@@ -1,18 +1,11 @@
-//! The program's memory on macOS. The system's allocator keeps a save's freed band and row
-//! buffers for reuse, which raises its peak by a fifth to a half; opening reuses them well and
-//! keeps the allocator's way. A save takes blocks of [`MAPPED`] bytes or more straight from the
-//! system and hands them back as soon as they are freed.
-
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const MAPPED: usize = 64 << 10;
 
-/// Whether this run maps its large blocks; set once, before any is taken.
 static MAP: AtomicBool = AtomicBool::new(false);
 
-/// Maps large blocks for the rest of the run when the command is a save.
 pub fn choose() {
     let save = std::env::args_os().nth(1).is_some_and(|c| c == "encode");
     // The allocator's space-saving mode gives freed blocks back itself.
@@ -32,7 +25,6 @@ fn mapped(l: &Layout) -> bool {
     l.size() >= MAPPED && l.align() <= 16 << 10 && MAP.load(Ordering::Relaxed)
 }
 
-/// See the module.
 pub struct Memory;
 
 // SAFETY: blocks are taken and given back the same way, by their size and a flag that does

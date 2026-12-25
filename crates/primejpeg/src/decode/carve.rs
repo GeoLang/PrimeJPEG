@@ -1,7 +1,3 @@
-//! Short lists carved out of blocks of memory that many of them share. A tile's tables are
-//! thousands of lists of a few items each: one allocation for a block of them costs far less
-//! than one for every list, and far less again to give back.
-
 use std::fmt;
 use std::mem::ManuallyDrop;
 use std::ops::{Deref, DerefMut};
@@ -9,8 +5,6 @@ use std::ptr::NonNull;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-/// Room for `cap` items, the first `used` of them written; the memory of a `Vec` of that
-/// capacity, which gives it back.
 struct Block<T> {
     mem: NonNull<T>,
     cap: usize,
@@ -33,7 +27,6 @@ impl<T> Block<T> {
         }
     }
 
-    /// The items as the vector they were allocated as.
     fn vec(&mut self) -> ManuallyDrop<Vec<T>> {
         // SAFETY: the memory is a vector's of `cap` items, the first `used` of them written.
         ManuallyDrop::new(unsafe {
@@ -53,11 +46,9 @@ impl<T> Drop for Block<T> {
     }
 }
 
-/// A list of items carved out of a shared block, or of none when it is empty.
 pub struct Carved<T> {
     at: NonNull<T>,
     len: usize,
-    /// Keeps the block, and so the items, while the list is held.
     _home: Option<Arc<Block<T>>>,
 }
 
@@ -140,7 +131,6 @@ impl<'a, T> IntoIterator for &'a mut Carved<T> {
     }
 }
 
-/// The items of a list taken out of it, leaving defaults in their place.
 #[derive(Debug)]
 pub struct IntoIter<T> {
     list: Carved<T>,
@@ -167,13 +157,9 @@ impl<T: Default> IntoIterator for Carved<T> {
     }
 }
 
-/// Carves lists out of a block it keeps, and takes blocks again once no list points into
-/// them, so that the next tile's tables reuse the last ones' memory.
 pub(crate) struct Carver<T> {
     block: Option<Arc<Block<T>>>,
-    /// Blocks filled before, kept while they hold no more than [`KEPT`] bytes in all.
     kept: Vec<Arc<Block<T>>>,
-    /// Items of the next block.
     size: usize,
 }
 
@@ -187,15 +173,12 @@ impl<T> Default for Carver<T> {
     }
 }
 
-/// Bytes of a block, at least and at most: larger lists get blocks of their own.
 const LEAST: usize = 4 << 10;
 const MOST: usize = 64 << 10;
 
-/// Bytes of blocks filled before that a carver keeps for reuse.
 const KEPT: usize = 256 << 10;
 
 impl<T> Carver<T> {
-    /// A list of `n` items, item `i` made by `item(i)`.
     pub(crate) fn carve(&mut self, n: usize, mut item: impl FnMut(usize) -> T) -> Carved<T> {
         if n == 0 {
             return Carved::default();

@@ -1,22 +1,14 @@
-//! Classic EBCOT code-block decoding (Annex D).
-
 use super::geom::Orientation;
 use super::mq::{CX_RUN, CX_UNIFORM, Ctx, Mq, RawDecoder, fresh_contexts};
 use super::t2::Segment;
 use crate::codestream::BlockStyle;
 
-/// Decoded code-block.
 #[derive(Debug)]
 pub struct BlockResult {
-    /// Width.
     pub width: usize,
-    /// Height.
     pub height: usize,
-    /// Magnitudes in raster order.
     pub magnitude: Vec<u64>,
-    /// Sign of each sample.
     pub negative: Vec<bool>,
-    /// Lowest bit-plane decoded for each sample, used for reconstruction rounding.
     pub low_plane: Vec<u8>,
 }
 
@@ -40,7 +32,6 @@ const fn bit(m: u32, k: u32) -> u32 {
     (m >> k) & 1
 }
 
-/// The zero-coding context of a neighbourhood `m` in a band of orientation `o` (T.800 Table D.1).
 const fn zc_entry(o: usize, m: u32) -> u8 {
     let (mut h, mut v) = (bit(m, 3) + bit(m, 5), bit(m, 1) + bit(m, 7));
     let d = bit(m, 0) + bit(m, 2) + bit(m, 6) + bit(m, 8);
@@ -84,7 +75,6 @@ const fn zc_tables() -> [[u8; 512]; 4] {
     t
 }
 
-/// What a neighbour adds to a sign context: nothing, or its sign (T.800 Table D.2).
 const fn contribution(lu: u32, sig: u32, chi: u32) -> i32 {
     if bit(lu, sig) == 0 {
         0
@@ -95,8 +85,6 @@ const fn contribution(lu: u32, sig: u32, chi: u32) -> i32 {
     }
 }
 
-/// Sign contexts by neighbourhood, with the bit to XOR into the decoded sign on top (T.800 Table
-/// D.3).
 const fn sc_table() -> [u8; 256] {
     let mut t = [0u8; 256];
     let mut lu = 0;
@@ -122,27 +110,17 @@ const fn sc_table() -> [u8; 256] {
 pub(crate) static ZC: [[u8; 512]; 4] = zc_tables();
 pub(crate) static SC: [u8; 256] = sc_table();
 
-/// What a coding pass does with each decision as it scans: a decoder reads them, an encoder writes
-/// them. `i` is the sample's index, `plane` the bit-plane.
 pub(crate) trait Coder {
-    /// A decision in context `cx`: whether the sample's bit at `plane` is set.
     fn bit(&mut self, cx: u8, i: usize, plane: u32) -> u32;
-    /// The sign of a sample that has just become significant; `lut` is its `SC` entry.
     fn sign(&mut self, lut: u8, i: usize) -> u32;
-    /// The run-length decision of a column with nothing significant in or around it: none if its
-    /// four samples stay so, else the first row that does not (T.800 D.3.4).
     fn run(&mut self, i: usize, plane: u32) -> Option<u32>;
-    /// The sample has become significant at `plane`.
     fn found(&mut self, i: usize, plane: u32);
-    /// The sample's magnitude bit at `plane`.
     fn refined(&mut self, i: usize, plane: u32, bit: u32);
 
-    /// Takes up to so many columns whose run-length decision is "none" at once; returns how many.
     fn skip(&mut self, _: usize) -> usize {
         0
     }
 
-    /// The magnitude refinement pass over the samples of `list` (T.800 D.3.3).
     fn refine(&mut self, list: &[u32], plane: u32) {
         for &e in list {
             let i = (e & IDX) as usize;
@@ -153,19 +131,13 @@ pub(crate) trait Coder {
 }
 
 #[derive(Default)]
-/// The state the three passes of a code-block share, and the scan itself (T.800 Annex D): the same
-/// code drives the decoder and the encoder through [`Coder`].
 pub(crate) struct Flags {
     pub(crate) w: usize,
     pub(crate) h: usize,
     stride: usize,
     causal: bool,
     zc: usize,
-    /// A flag word a column of each stripe, with a column to spare on either side and a stripe
-    /// above and below.
     words: Vec<u32>,
-    /// A bit a flag word that has anything significant in or beside it: the significance and
-    /// refinement passes go from one to the next.
     nz: Vec<u64>,
     list: Vec<u32>,
 }
@@ -195,8 +167,6 @@ impl Flags {
         ) != 0
     }
 
-    /// Stripe `s`: its first flag word, its first sample and its rows. Samples lie a column of four
-    /// after another.
     fn columns(&self, s: usize) -> (usize, usize, u32) {
         let rows = (self.h - 4 * s).min(4) as u32;
         ((s + 1) * self.stride + 1, s * self.w * 4, rows)
@@ -231,8 +201,6 @@ impl Flags {
     }
 
     #[inline(always)]
-    /// Makes row `ci` of column `fp` significant in its own word `f` and in its neighbours'. A
-    /// causal block tells the stripe above nothing (T.800 D.7).
     fn mark(&mut self, f: &mut u32, fp: usize, ci: u32, neg: u32) {
         let sh = 3 * ci;
         let s = self.stride;
@@ -260,7 +228,6 @@ impl Flags {
     }
 
     #[inline(always)]
-    /// A sample has turned significant: its sign is coded and its neighbours are told.
     fn newly<C: Coder>(
         &mut self,
         c: &mut C,
@@ -338,7 +305,6 @@ impl Flags {
     }
 
     #[inline(always)]
-    /// The significance propagation pass (T.800 D.3.1).
     pub(crate) fn significance<C: Coder>(&mut self, c: &mut C, plane: u32) {
         for s in 0..self.h.div_ceil(4) {
             let (f0, d0, rows) = self.columns(s);
@@ -352,8 +318,6 @@ impl Flags {
     }
 
     #[inline(always)]
-    /// The magnitude refinement pass (T.800 D.3.3): the samples due are listed with their contexts
-    /// first, then coded in one go.
     pub(crate) fn refinement<C: Coder>(&mut self, c: &mut C, plane: u32) {
         let mut list = std::mem::take(&mut self.list);
         let need = self.w * self.h.div_ceil(4) * 4 + 4;
@@ -391,7 +355,6 @@ impl Flags {
     }
 
     #[inline(always)]
-    /// The cleanup pass (T.800 D.3.4).
     pub(crate) fn cleanup<C: Coder>(&mut self, c: &mut C, plane: u32) {
         for s in 0..self.h.div_ceil(4) {
             let (f0, d0, rows) = self.columns(s);
@@ -434,11 +397,6 @@ impl Flags {
         }
     }
 
-    /// The cleanup pass of a block of one pass, decoded on its own. Nothing turns significant
-    /// before its turn, so a sample sees only the neighbours before it and no flag word is
-    /// written that no later sample reads; a zero flag word is a column with nothing
-    /// significant in or beside it, so no bitmap of live columns is kept. A column's word and
-    /// its neighbours' stay in registers while its rows are decoded.
     fn clean_one(&mut self, mq: Mq<'_, true>) {
         let (w, s, h) = (self.w, self.stride, self.h);
         let mut o = One {
@@ -510,8 +468,6 @@ impl Flags {
     }
 }
 
-/// What [`Flags::clean_one`] keeps in registers: the decoder, its contexts, the zero-coding
-/// table of the band and the stride of the flag words.
 struct One<'a> {
     mq: Mq<'a, true>,
     cx: Ctx,
@@ -520,11 +476,6 @@ struct One<'a> {
 }
 
 impl One<'_> {
-    /// Row `ci` of column `fp` turns significant: its own word, the word of the column east of
-    /// it and, from the last row, the words of the stripe below are told.
-    ///
-    /// # Safety
-    /// The flag words at `p` hold `fp - 1` up to `fp + s + 1`.
     #[inline(always)]
     unsafe fn turn(
         &self,
@@ -546,10 +497,6 @@ impl One<'_> {
         }
     }
 
-    /// Row `ci` of column `fp`, with the word of the column west of it.
-    ///
-    /// # Safety
-    /// As for [`One::turn`].
     #[inline(always)]
     unsafe fn sample(
         &mut self,
@@ -575,7 +522,6 @@ impl One<'_> {
     }
 }
 
-/// A source of decisions: the arithmetic decoder, or raw bits in bypass passes.
 trait Bits: Copy {
     fn bit(&mut self, cx: &mut Ctx, k: u8) -> u32;
     fn sign(&mut self, cx: &mut Ctx, lut: u8) -> u32;
@@ -645,8 +591,6 @@ impl Bits for RawDecoder<'_> {
     }
 }
 
-/// The decoder's side of the passes. A sample is kept as twice its magnitude with the mid-point of
-/// what is not yet decoded added.
 struct Dec<'a, B> {
     b: B,
     cx: &'a mut Ctx,
@@ -699,8 +643,6 @@ impl<B: Bits> Coder for Dec<'_, B> {
 }
 
 #[derive(Default)]
-/// A code-block being decoded: flags and samples, or for a block of one pass the plane of
-/// that pass, every sample its flags call significant being worth three times it.
 pub(crate) struct Planes {
     flags: Flags,
     data: Vec<u64>,
@@ -720,8 +662,6 @@ impl Planes {
     }
 
     #[inline(always)]
-    /// Hands the samples out row by row through `conv`, which makes a value of a magnitude and a
-    /// sign; returns the largest magnitude.
     pub(crate) fn emit<'o, T: 'o + Copy>(
         &self,
         mut row_at: impl FnMut(usize) -> &'o mut [T],
@@ -791,7 +731,6 @@ enum Pass {
     Cleanup,
 }
 
-/// Decodes an EBCOT code-block with the Part 1 bypass start.
 pub fn decode_block(
     width: usize,
     height: usize,
@@ -832,7 +771,6 @@ pub(crate) fn with_decoded<R>(
     })
 }
 
-/// Decodes an EBCOT code-block; `bypass_start` is the first raw pass under bypass.
 pub fn decode_block_with(
     width: usize,
     height: usize,
@@ -879,8 +817,6 @@ pub fn decode_block_with(
     )
 }
 
-/// Whether the segments hold one pass: the top plane's cleanup alone, where nearly every
-/// decision is the likely one. Bi-level pictures and flat graphics are made of such blocks.
 fn one(segments: &[Segment]) -> bool {
     segments.iter().map(|s| s.passes).sum::<u32>() == 1
 }
@@ -902,7 +838,6 @@ fn run_passes(
 }
 
 #[inline(always)]
-/// Decodes a block of one pass: the top plane's cleanup, always arithmetic coded.
 fn one_pass(g: &mut Planes, planes: u32, segments: &[Segment]) {
     let Some(seg) = segments.iter().find(|s| s.passes == 1) else {
         return;
@@ -913,8 +848,6 @@ fn one_pass(g: &mut Planes, planes: u32, segments: &[Segment]) {
 }
 
 #[inline(always)]
-/// Decodes the passes of every codeword segment in turn: a cleanup pass at the top bit-plane, then
-/// three passes a plane (T.800 D.3).
 fn passes(g: &mut Planes, style: BlockStyle, bypass_start: u32, planes: u32, segments: &[Segment]) {
     let mut ctx = fresh_contexts();
     let total: u32 = segments.iter().map(|s| s.passes).sum();

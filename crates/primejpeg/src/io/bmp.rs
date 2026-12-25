@@ -1,5 +1,3 @@
-//! BMP reader and writer.
-
 use super::{Palette, Raster, Samples, budget};
 use crate::decode::{Component, Image};
 use crate::error::{Error, Result};
@@ -25,8 +23,6 @@ fn le(data: &[u8], at: usize, n: usize) -> Result<u32> {
         })
 }
 
-/// Undoes RLE8, or RLE4 where `four`, into a `w` by `h` plane of palette indices; what the codes
-/// skip stays zero.
 fn unrle(src: &[u8], w: usize, h: usize, four: bool) -> Vec<u8> {
     let mut out = vec![0u8; w * h];
     let mut put = |x: usize, y: usize, v: u8| {
@@ -89,7 +85,6 @@ fn plane(width: usize, height: usize, precision: u8, data: Vec<i32>) -> Componen
     }
 }
 
-/// Reads a BMP file: 1, 4 and 8-bit palettes (with RLE), 16, 24 and 32-bit.
 pub fn read(data: &[u8]) -> Result<Raster> {
     if data.get(..2) != Some(b"BM") {
         return Err(bad("no BMP signature"));
@@ -278,7 +273,6 @@ pub fn read(data: &[u8]) -> Result<Raster> {
     Ok(r)
 }
 
-/// Writes grey as 8-bit palette, RGB as 24-bit and RGBA as 32-bit BMP, scaling samples to 8 bits.
 pub fn write(r: &Raster) -> Result<Vec<u8>> {
     let first = r.uniform("BMP output")?;
     let n = r.image.components.len();

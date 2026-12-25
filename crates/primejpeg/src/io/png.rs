@@ -1,11 +1,8 @@
-//! PNG reader and writer.
-
 use super::{Metadata, Palette, Raster, Samples, samples};
 use crate::decode::{Component, Image, MAX_SAMPLES};
 use crate::error::{Error, Result};
 use crate::jp2::Resolution;
 
-/// The table of the CRC-32 every chunk ends in.
 const CRC: [u32; 256] = {
     let mut t = [0u32; 256];
     let mut i = 0;
@@ -28,7 +25,6 @@ fn crc(c: u32, bytes: &[u8]) -> u32 {
         .fold(c, |c, &b| CRC[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8))
 }
 
-/// Writes a chunk: length, type, data and the CRC of the last two.
 fn chunk(out: &mut impl std::io::Write, kind: &[u8; 4], body: &[u8]) -> Result<()> {
     out.write_all(&(body.len() as u32).to_be_bytes())?;
     out.write_all(kind)?;
@@ -37,7 +33,6 @@ fn chunk(out: &mut impl std::io::Write, kind: &[u8; 4], body: &[u8]) -> Result<(
     Ok(())
 }
 
-/// Streams an 8- or 16-bit PNG with stored zlib blocks stripe by stripe.
 #[derive(Debug)]
 pub struct Writer<W> {
     out: W,
@@ -50,8 +45,6 @@ pub struct Writer<W> {
 }
 
 impl<W: std::io::Write> Writer<W> {
-    /// Writes the header of `height` rows of channels like those of `first`; `None` for signed,
-    /// empty or mismatched channels.
     pub fn new(mut out: W, first: &Image, height: u32, meta: &Metadata) -> Result<Option<Self>> {
         let Some(c0) = first.components.first() else {
             return Ok(None);
@@ -94,14 +87,12 @@ impl<W: std::io::Write> Writer<W> {
         Ok(Some(w))
     }
 
-    /// Bytes of the IDAT chunk being written, counted into its CRC.
     fn raw(&mut self, bytes: &[u8]) -> Result<()> {
         self.crc = crc(self.crc, bytes);
         self.out.write_all(bytes)?;
         Ok(())
     }
 
-    /// Image bytes as stored deflate blocks, 65535 bytes at most each, spread over IDAT chunks.
     fn put(&mut self, mut data: &[u8]) -> Result<()> {
         while !data.is_empty() {
             if self.room == 0 {
@@ -130,7 +121,6 @@ impl<W: std::io::Write> Writer<W> {
         Ok(())
     }
 
-    /// Appends the rows of `stripe`.
     pub fn rows(&mut self, stripe: &Image) -> Result<()> {
         let comps = &stripe.components[..stripe.components.len().min(4)];
         let w = comps[0].width as usize;
@@ -157,7 +147,6 @@ impl<W: std::io::Write> Writer<W> {
         Ok(())
     }
 
-    /// Ends the stream and returns the sink.
     pub fn finish(mut self) -> Result<W> {
         let (a, b) = self.adler;
         self.raw(&((b << 16) | a).to_be_bytes())?;
@@ -169,7 +158,6 @@ impl<W: std::io::Write> Writer<W> {
     }
 }
 
-/// Writes PNG from up to four channels; `None` for signed, empty or mismatched channels.
 pub fn write(image: &Image) -> Option<Vec<u8>> {
     let height = image.components.first()?.height;
     let mut w = Writer::new(Vec::new(), image, height, &Metadata::default()).ok()??;
@@ -179,7 +167,6 @@ pub fn write(image: &Image) -> Option<Vec<u8>> {
 
 const XMP: &[u8] = b"XML:com.adobe.xmp\0";
 
-/// The chunks that carry resolution, profile and metadata.
 fn put_meta(out: &mut impl std::io::Write, m: &Metadata) -> Result<()> {
     if let Some(icc) = &m.icc {
         let mut body = b"ICC\0\0".to_vec();
@@ -205,7 +192,6 @@ fn put_meta(out: &mut impl std::io::Write, m: &Metadata) -> Result<()> {
     Ok(())
 }
 
-/// Takes what a chunk of type `kind` adds to the metadata.
 fn get_meta(m: &mut Metadata, kind: &[u8], body: &[u8]) -> Result<()> {
     match kind {
         b"iCCP" => {
@@ -246,7 +232,6 @@ fn get_meta(m: &mut Metadata, kind: &[u8], body: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Writes PNG with its metadata; `None` for signed, empty or mismatched channels.
 pub fn write_raster(r: &Raster) -> Result<Vec<u8>> {
     let image = &r.image;
     let height = image.components.first().map_or(0, |c| c.height);
@@ -262,7 +247,6 @@ fn bad(detail: impl Into<String>) -> Error {
     Error::invalid("PNG", detail)
 }
 
-/// Undoes each row's filter in place; a row is its filter byte and `stride` bytes.
 fn unfilter(rows: &mut [u8], stride: usize, bpp: usize) -> Result<()> {
     let line = stride + 1;
     for y in 0..rows.len() / line {
@@ -307,7 +291,6 @@ fn unfilter(rows: &mut [u8], stride: usize, bpp: usize) -> Result<()> {
     Ok(())
 }
 
-/// Reads a PNG file.
 pub fn read(data: &[u8]) -> Result<Raster> {
     if data.get(..8) != Some(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A][..]) {
         return Err(bad("no PNG signature"));

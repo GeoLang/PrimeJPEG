@@ -1,7 +1,3 @@
-//! HT code-block decoding (T.814): the cleanup pass from its MEL, VLC and MagSgn streams, then the
-//! SigProp and MagRef passes. Two blocks are walked in step where they can be, and the sample
-//! kernels are in `simd` and, for x86-64, Arm and WebAssembly, `fast`.
-
 use super::ht_tables::{VLC0, VLC1};
 use super::t1::BlockResult;
 use super::t2::Segment;
@@ -69,7 +65,6 @@ fn peek(buf: &[u8], pos: usize) -> u64 {
     u64::from_le_bytes(buf[pos >> 3..][..8].try_into().unwrap()) >> (pos & 7)
 }
 
-/// Writes the unstuffed copy of a stream a word at a time.
 struct Packer {
     at: *mut u8,
     acc: u64,
@@ -78,8 +73,6 @@ struct Packer {
 }
 
 impl Packer {
-    /// A writer into `out`, emptied and given room for `bytes` stream bytes, the closing
-    /// word and `pad` more; the stream starts with the low `n` bits of `acc`.
     fn new(out: &mut Vec<u8>, bytes: usize, pad: usize, acc: u64, n: u32) -> Self {
         out.clear();
         out.reserve(bytes + 24 + pad);
@@ -91,10 +84,6 @@ impl Packer {
         }
     }
 
-    /// Appends the low `nb` bits of `v`, at most 8.
-    ///
-    /// # Safety
-    /// With this call no more than the `bytes` of [`Packer::new`] have been put.
     #[inline(always)]
     unsafe fn put(&mut self, v: u64, nb: u32) {
         self.acc |= v << self.n;
@@ -111,10 +100,6 @@ impl Packer {
         }
     }
 
-    /// Appends all 64 bits of `w`.
-    ///
-    /// # Safety
-    /// As [`Packer::put`], `w` counting as 8 bytes.
     #[inline(always)]
     unsafe fn word(&mut self, w: u64) {
         // SAFETY: the caller keeps the words written within the room reserved.
@@ -128,8 +113,6 @@ impl Packer {
         self.len += 64;
     }
 
-    /// Closes the stream with `fill` bits to the end of a word and `pad` bytes of `fill`;
-    /// returns its length in bits.
     fn finish(self, out: &mut Vec<u8>, fill: u8, pad: usize) -> usize {
         let acc = if fill == 0 {
             self.acc
@@ -147,14 +130,11 @@ impl Packer {
     }
 }
 
-/// Whether a byte of `w` is zero.
 #[inline(always)]
 fn has_zero(w: u64) -> bool {
     w.wrapping_sub(0x0101_0101_0101_0101) & !w & 0x8080_8080_8080_8080 != 0
 }
 
-/// Unstuffs a stream read forward into `out`, least significant bit first: the top bit of
-/// a byte after 0xFF is dropped. Returns the length in bits; `pad` bytes of `fill` follow.
 #[inline(never)]
 fn pack_forward(src: &[u8], fill: u8, pad: usize, out: &mut Vec<u8>) -> usize {
     let mut p = Packer::new(out, src.len(), pad, 0, 0);
@@ -183,9 +163,6 @@ fn pack_forward(src: &[u8], fill: u8, pad: usize, out: &mut Vec<u8>) -> usize {
     p.finish(out, fill, pad)
 }
 
-/// Unstuffs a stream read backward into `out` after the `n` bits of `head`: the top bit of
-/// a byte whose other seven are set is dropped when the byte read before it was above 0x8F
-/// (`stuff` for the first). Returns the length in bits; `pad` zero bytes follow.
 #[inline(never)]
 fn pack_backward(
     src: &[u8],
@@ -221,9 +198,6 @@ fn pack_backward(
     p.finish(out, 0, pad)
 }
 
-/// MEL symbols several at a time: indexed by state << 6 | the next six stream bits. Bits
-/// 0..32 of an entry are the events decoded, set where a quad is coded; 32..40 how many;
-/// 40..48 the stream bits used; 48..56 the state after them.
 static MEL_STEP: [u64; 13 * 64] = {
     let mut t = [0u64; 13 * 64];
     let mut i = 0;
@@ -259,7 +233,6 @@ static MEL_STEP: [u64; 13 * 64] = {
     t
 };
 
-/// MEL decoder over the bytes between the MagSgn and VLC streams of a cleanup segment.
 struct Mel {
     pos: usize,
     end: usize,
@@ -271,8 +244,6 @@ struct Mel {
 }
 
 impl Mel {
-    /// A decoder whose stream starts at byte `start` of the data it will be given and ends
-    /// before byte `end`.
     fn new(start: usize, end: usize) -> Self {
         Mel {
             pos: start,
@@ -301,7 +272,6 @@ impl Mel {
         }
     }
 
-    /// Decodes events of `data` until `n` are known, setting a bit of `out` per coded quad.
     #[inline(never)]
     fn events(&mut self, data: &[u8], n: usize, out: &mut [u8]) {
         let mut at = self.head;
@@ -396,8 +366,6 @@ impl Planes {
         self.is_wide = false;
     }
 
-    /// The value plane, sized but holding whatever the last block left: cleanup writes every
-    /// word of it.
     fn size<W: Word>(&mut self) -> Vec<W> {
         let n = self.stride * 2 * self.h.div_ceil(2);
         let mut v = std::mem::take(W::of(self));
@@ -424,7 +392,6 @@ impl Planes {
         }
     }
 
-    /// Like [`Planes::emit`], converting 32-bit words through `word`.
     #[inline(always)]
     pub(crate) fn emit_words<'o, T: 'o>(
         &self,
@@ -492,10 +459,8 @@ pub(crate) fn with_decoded<R>(
     })
 }
 
-/// Width, height, vertically causal, magnitude planes and segments of one code-block.
 pub(crate) type Block<'s> = (usize, usize, bool, u32, &'s [Segment]);
 
-/// Decodes two code-blocks with their VLC streams read in lockstep, then hands each to `then`.
 pub(crate) fn with_decoded_pair(blocks: [Block; 2], mut then: impl FnMut(usize, &Planes)) {
     PLANES.with(|p| {
         let p = &mut *p.borrow_mut();
@@ -512,10 +477,7 @@ pub(crate) fn with_decoded_pair(blocks: [Block; 2], mut then: impl FnMut(usize, 
     })
 }
 
-/// A code-block as [`with_decoded_run`] hands it over.
 pub(crate) enum Decoded<'a> {
-    /// `h` rows of `w` 16-bit words `stride` apart: the sign in bit 15, the value below it,
-    /// or with `half` the value halved, which holds a plane more.
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     Words {
         w: usize,
@@ -528,7 +490,6 @@ pub(crate) enum Decoded<'a> {
 }
 
 impl Decoded<'_> {
-    /// Like [`Planes::emit_words`].
     #[inline(always)]
     pub(crate) fn emit_words<'o, T: 'o>(
         &self,
@@ -559,10 +520,6 @@ impl Decoded<'_> {
 }
 
 impl Decoded<'_> {
-    /// [`Decoded::emit_words`] into rows of 16-bit samples, where a sample is no more than
-    /// its word's magnitude shifted down, with the word's sign: `row_at` gives a row and
-    /// that shift. `None`, with nothing written, where the words are wider or `row_at` has
-    /// no such rows.
     #[inline(always)]
     pub(crate) fn emit16<'o>(
         &self,
@@ -592,9 +549,6 @@ impl Decoded<'_> {
     }
 }
 
-/// Writes words of a sign over 15 bits of magnitude as signed samples of the magnitudes
-/// shifted up by `up` and then down by `down`, and raises `top` to the largest magnitudes,
-/// column by column in sixteens.
 #[inline(always)]
 fn signed(src: &[u16], dst: &mut [i16], down: u32, up: u32, top: &mut [u16; 16]) {
     #[cfg(target_arch = "x86_64")]
@@ -614,8 +568,6 @@ fn signed(src: &[u16], dst: &mut [i16], down: u32, up: u32, top: &mut [u16; 16])
     }
 }
 
-/// Whether [`with_decoded_run`] decodes faster than block pairs through
-/// [`with_decoded_pair`] do.
 pub(crate) fn runs() -> bool {
     #[cfg(any(
         target_arch = "x86_64",
@@ -637,10 +589,8 @@ pub(crate) fn runs() -> bool {
     false
 }
 
-/// Hands block `i` to its closure, or leaves the block out by not calling it.
 pub(crate) type With<'a> = &'a mut dyn FnMut(usize, &mut dyn FnMut(Block));
 
-/// Decodes `n` code-blocks and hands each to `then` with its index, in no set order.
 pub(crate) fn with_decoded_run(n: usize, with: With, then: &mut dyn FnMut(usize, Decoded)) {
     let mut done = |i: usize, d: Option<Decoded>, with: With| match d {
         Some(d) => then(i, d),
@@ -1046,7 +996,6 @@ pub(super) struct Row<'a, W> {
 }
 
 impl<W: Word> Row<'_, W> {
-    /// Exponent bound of the quads at `q` and `q + 1`; `None` when one does not fit `W`.
     #[inline(always)]
     pub(super) fn bounds(&self, q: usize) -> Option<[u32; 2]> {
         let u: [u32; 2] = std::array::from_fn(|k| {
@@ -1074,7 +1023,6 @@ impl<W: Word> Row<'_, W> {
         )
     }
 
-    /// Decodes the quad pairs from `q` on; false when a magnitude does not fit `W`.
     #[inline(always)]
     pub(super) fn pairs(
         &mut self,
@@ -1144,7 +1092,6 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    /// Moves to the next row once this one is done; false when every row is done.
     #[inline(always)]
     fn ready(&mut self) -> bool {
         let qs = self.qs;
@@ -1227,7 +1174,6 @@ fn lock<const IA: bool, const IB: bool>(
     ob[k..k + 2].copy_from_slice(&y);
 }
 
-/// Walks the VLC streams of two code-blocks one quad pair each in turn.
 #[inline(always)]
 fn walk_pair(a: &mut Walk, b: &mut Walk) {
     while a.ready() && b.ready() {
@@ -1250,7 +1196,6 @@ fn walk_pair(a: &mut Walk, b: &mut Walk) {
     b.run();
 }
 
-/// Unstuffs the cleanup segment and sets up its VLC walk; returns the MagSgn length with it.
 fn walk<'a>(p: &'a mut Planes, data: &'a [u8]) -> Option<(usize, Walk<'a>)> {
     let lcup = data.len();
     if lcup < 2 {
@@ -1578,7 +1523,6 @@ mod tests {
 
     type Coded = (usize, usize, bool, u32, Vec<Segment>);
 
-    /// Decodes `blocks` as a run and checks every one against its decode alone.
     fn run_agrees(blocks: &[Coded]) {
         let job = |i: usize| -> Block {
             let (w, h, causal, planes, ref s) = blocks[i];

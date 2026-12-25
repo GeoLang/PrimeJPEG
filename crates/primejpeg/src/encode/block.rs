@@ -1,24 +1,14 @@
-//! Code-block input to the block coders and their coded output.
-
-/// Quantised code-block of at most 64 x 64 samples as bit-plane masks.
 #[derive(Debug, Clone)]
 pub struct BlockIn {
-    /// Width in samples.
     pub w: usize,
-    /// Height in rows.
     pub h: usize,
-    /// `planes[p][y]` has bit `x` set when bit `p` of the magnitude at `(x, y)` is set.
     pub planes: Vec<[u64; 64]>,
-    /// Bit `x` of `signs[y]` is set when the sample at `(x, y)` is negative.
     pub signs: [u64; 64],
-    /// Magnitudes in raster order, when the coder wants them whole.
     pub mags: Option<Vec<u32>>,
-    /// Distortion reduction per unit of squared error, per plane.
     pub weights: Vec<f64>,
 }
 
 impl BlockIn {
-    /// Builds the masks of a `w` x `h` block from signed values `stride` apart.
     pub fn from_values(w: usize, h: usize, values: &[i32], stride: usize, mags: bool) -> BlockIn {
         assert!(w <= 64 && h <= 64);
         let mut signs = [0u64; 64];
@@ -51,43 +41,32 @@ impl BlockIn {
     }
 }
 
-/// Coding pass boundary: bytes up to the end of the pass, its slope and distortion reduction.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pass {
-    /// Bytes from the start of the block's data.
     pub len: u32,
-    /// Distortion reduction per byte up to this pass.
     pub slope: f64,
-    /// Distortion reduction up to the end of the pass.
     pub dist: f64,
 }
 
-/// Append-only coded bytes of one block, kept in chunks, with its pass records.
 #[derive(Debug, Clone, Default)]
 pub struct CodeSink {
-    /// Byte chunks in order.
     pub chunks: Vec<Vec<u8>>,
-    /// Pass records in order.
     pub passes: Vec<Pass>,
 }
 
 impl CodeSink {
-    /// Appends `bytes`.
     pub fn push(&mut self, bytes: &[u8]) {
         self.chunks.push(bytes.to_vec());
     }
 
-    /// Total bytes appended.
     pub fn len(&self) -> usize {
         self.chunks.iter().map(Vec::len).sum()
     }
 
-    /// True when nothing has been appended.
     pub fn is_empty(&self) -> bool {
         self.chunks.iter().all(Vec::is_empty)
     }
 
-    /// Bytes in order.
     pub fn bytes(&self) -> impl Iterator<Item = u8> + '_ {
         self.chunks.iter().flatten().copied()
     }
@@ -111,7 +90,6 @@ impl From<super::t1::CodedBlock> for CodeSink {
     }
 }
 
-/// Samples a block coder reads, in the form the transform left them.
 #[derive(Clone, Copy)]
 pub(crate) enum Src<'a> {
     Int {
@@ -132,13 +110,10 @@ pub(crate) enum Src<'a> {
         exact: &'a [f64],
         stride: usize,
     },
-    /// Magnitudes already quantised, signed, with the top four bits of each one's fraction
-    /// below them: all a classic block reads of a sample.
     Quant {
         values: &'a [i16],
         stride: usize,
     },
-    /// Reversible samples of components of 30 bits and more, beyond what 32 bits hold.
     Long {
         values: &'a [i64],
         stride: usize,

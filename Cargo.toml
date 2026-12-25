@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/primejpeg", "crates/primejpeg-cli", "crates/primejpeg-capi", "crates/primejpeg-openjp2", "crates/primejpeg-node", "crates/primejpeg-python", "crates/primejpeg-wasm"]
+members = ["crates/primejpeg", "crates/primejpeg-cli", "crates/primejpeg-wasm"]
 
 [workspace.package]
 version = "0.1.5"
@@ -10,7 +10,6 @@ authors = ["Abdullah Alam <alam@bentopdf.com>"]
 homepage = "https://primejpeg.bentopdf.com"
 repository = "https://github.com/GeoLang/PrimeJPEG"
 rust-version = "1.89"
-readme = "README.md"
 keywords = ["jpeg2000", "htj2k", "j2k", "jp2", "codec"]
 categories = ["multimedia::images", "multimedia::encoding", "compression"]
 

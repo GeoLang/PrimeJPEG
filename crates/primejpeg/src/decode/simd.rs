@@ -1,5 +1,3 @@
-//! Runtime choice of vector unit for the transform and output loops.
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Isa {
     #[cfg(target_arch = "x86_64")]
@@ -9,8 +7,6 @@ pub(crate) enum Isa {
     Base,
 }
 
-/// Highest vector level kernels may use, as set by `PRIMEJPEG_ISA` (`scalar`, `sse`, `avx2`
-/// or `avx512`): 0, 0, 1 or 2; read once.
 #[cfg_attr(
     not(any(target_arch = "x86_64", target_arch = "aarch64")),
     allow(dead_code)
@@ -24,8 +20,6 @@ pub(crate) fn cap() -> u8 {
     })
 }
 
-/// Whether loops written for a vector unit may run: on x86 where the processor has theirs,
-/// on Arm, where every processor has it, unless `PRIMEJPEG_ISA` says plain loops.
 #[inline(always)]
 pub(crate) fn vectors() -> bool {
     match cfg!(target_arch = "aarch64") {
@@ -34,8 +28,6 @@ pub(crate) fn vectors() -> bool {
     }
 }
 
-/// Whether the 128-bit kernels of 16-bit samples run: on an x86 processor that has SSE4.1
-/// and is not given the wider ones, unless `PRIMEJPEG_ISA` says plain loops.
 #[inline(always)]
 pub(crate) fn narrow() -> bool {
     #[cfg(target_arch = "x86_64")]
@@ -79,7 +71,6 @@ fn detect() -> Isa {
     Isa::Base
 }
 
-/// Runs `f` compiled for the widest vector unit the CPU has.
 #[inline(always)]
 pub(crate) fn wide<R>(f: impl FnOnce() -> R) -> R {
     match isa() {
@@ -105,8 +96,6 @@ pub(crate) fn wide<R>(f: impl FnOnce() -> R) -> R {
     }
 }
 
-/// Runs `f` compiled for the bit instructions every CPU with AVX2 has as well: leading
-/// zero counts in one step, and shifts by a register that leave the flags alone.
 #[inline(always)]
 pub(crate) fn bits<R>(f: impl FnOnce() -> R) -> R {
     #[cfg(target_arch = "x86_64")]

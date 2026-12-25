@@ -1,5 +1,3 @@
-//! Stripe-by-stripe decoding of tile rows.
-
 use super::dwt::{self, Chain, Plans, Rows, level_reach};
 use super::fixed::{Fix, Fix53};
 use super::geom::{self, Rect};
@@ -22,26 +20,16 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 const STRIPE: u32 = 16;
 
-/// How much taller stripes are with several threads.
 const TALL: u32 = 1;
 
-/// Stripes a panel may be ahead of the sink with several threads, each with its own rows
-/// of output.
 const SLOTS: usize = 4;
 
-/// Stripes a tile row is cut into at most.
 const MOST: u64 = 1 << 16;
 
-/// Samples a thread should find in a cut of tiles that have no wavelet level, at least.
 const FLAT: u64 = 1 << 16;
 
-/// Samples of a tile that one thread decodes whole, at most.
 const SMALL: u64 = 1 << 16;
 
-/// The cuts of `band` to decode one after another when none of its tiles has a wavelet level
-/// to undo; else the band itself. Such a tile's rows of code-blocks stand alone, so a cut of
-/// whole rows of them is finished and handed on before the next is begun, and the band is
-/// never held whole.
 fn flat_cuts(preps: &[Prep], odd: &[Prep], band: Rect, threads: usize) -> Vec<Rect> {
     let mut codings = preps.iter().chain(odd).flat_map(|p| &p.codings);
     let mut rows = 0u64;
@@ -72,7 +60,6 @@ fn flat_cuts(preps: &[Prep], odd: &[Prep], band: Rect, threads: usize) -> Vec<Re
     cuts
 }
 
-/// Cuts being decoded at a time when several threads decode them.
 const OPEN: usize = 2;
 
 #[derive(Clone, Copy)]
@@ -99,9 +86,6 @@ fn zero_rect(cs: &Codestream, reduce: u32, pl: Planes<'_>, rect: Rect) {
     }
 }
 
-/// The cuts of a row of tiles without wavelet levels, decoded [`OPEN`] at a time and handed on
-/// in order: while one cut is finished and taken by the sink, the threads have the
-/// code-blocks of the next to decode, so none waits at the end of a cut.
 struct Cuts<'r, 's> {
     cs: &'r Codestream,
     preps: &'r [Prep<'r>],
@@ -109,7 +93,6 @@ struct Cuts<'r, 's> {
     cuts: &'r [Rect],
     reduce: u32,
     planes: Option<Planes<'r>>,
-    /// The rows of the open cuts, by cut round a ring (unused when writing directly to `planes`).
     lanes: Vec<Mutex<Out>>,
     done: Vec<AtomicBool>,
     hand: Mutex<Hand<'s>>,
@@ -158,8 +141,6 @@ impl Cuts<'_, '_> {
         Ok(())
     }
 
-    /// Hands on the cuts that are done, in order, and starts the cut after each. A thread
-    /// that finds another handing on leaves; that one looks again once it is done.
     fn hand<'x>(&'x self, s: &rayon::Scope<'x>) {
         let n = self.cuts.len();
         let ready = || {
@@ -270,8 +251,6 @@ fn stripes(k: &Coding, area: Rect, threads: usize) -> Vec<Rect> {
     out
 }
 
-/// Rows handed to a sink: `i32` planes, or interleaved samples in `bytes` when `big` is set
-/// (big-endian two-byte samples when it is true).
 pub(super) struct Out {
     pub(super) image: Image,
     pub(super) bytes: Vec<u8>,
@@ -328,8 +307,6 @@ impl Out {
         }
     }
 
-    /// Copies in the rows this stripe covers of the tiles decoded whole beside it; `at` counts
-    /// the rows of each component handed on so far.
     fn patch(&mut self, sides: &[Side], at: &mut [usize]) {
         let two = self.two();
         let Out { image, bytes, big } = self;
@@ -360,7 +337,6 @@ impl Out {
     }
 }
 
-/// A tile decoded whole beside a row of stripes: its planes, and where each starts across.
 struct Side {
     image: Image,
     xs: Vec<usize>,
@@ -426,8 +402,6 @@ pub(super) fn stream(
     stream_with(cs, data, reduce, area, big, None, sink)
 }
 
-/// Decodes `area` at `reduce` straight into caller-owned `i32` `planes` matching [`output_specs`],
-/// skipping intermediate row buffers and copies.
 pub(super) fn stream_planes(
     cs: &Codestream,
     data: &[u8],
@@ -768,8 +742,6 @@ fn stream_with(
     Ok(warnings)
 }
 
-/// Decodes tile `p` whole over `part` into `dst`: straight into its rows of 8-bit pixels
-/// where the tile's last level packs into them, else through planes of the tile's own.
 fn whole_tile(
     cs: &Codestream,
     reduce: u32,
@@ -803,34 +775,20 @@ fn whole_tile(
     Ok(())
 }
 
-/// Bytes a whole tile takes to decode, per sample of each component: bands, then each
-/// level's interleaved and lifted copies, in 8-byte samples.
 const WHOLE: u64 = 24;
 
-/// Bytes the short tiles that threads decode whole at once may take in all.
 const TILES: u64 = 16 << 20;
 
-/// Samples of a tile a thread decodes stripe by stripe on its own, at most; larger ones
-/// are better shared by threads.
 const ONE_TILE: u64 = 1 << 18;
 
-/// Bytes the open rows of tiles may hold, interleaved: two rows of 256-row tiles 10k samples
-/// wide in three components. Past it a row of tiles is decoded as one stripe pipeline, which
-/// ramps up and down at every row: many-tile pictures run 2.5x slower that way at 8 threads.
 const LANES: u64 = 16 << 20;
 
-/// A row of tiles decoded as jobs of their own.
 struct Row {
     band: Rect,
     tiles: Vec<u32>,
-    /// Tiles yet to be decoded.
     left: AtomicUsize,
 }
 
-/// Decodes a picture of many small tiles with each tile on one thread, as a job of its own,
-/// and hands the rows of tiles on in order. As many rows are open at a time as keep the
-/// threads busy; a row's tiles write their columns of the row's own rows. Short tiles are
-/// decoded whole, others stripe by stripe.
 #[allow(clippy::too_many_arguments)]
 fn by_tiles(
     cs: &Codestream,
@@ -901,8 +859,6 @@ fn by_tiles(
     Ok(warned.into_iter().flat_map(|w| w.1).collect())
 }
 
-/// Copies rows a tile's decode hands on, in `o`, into the rows of its row of tiles: at
-/// columns `x` and below `at` rows already copied, of each component.
 fn put(o: &Out, x: &[usize], at: &mut [usize], out: &Dst) {
     let comps = &o.image.components;
     match out {
@@ -961,33 +917,27 @@ fn put(o: &Out, x: &[usize], at: &mut [usize], out: &Dst) {
     }
 }
 
-/// Whether every output component of `area` has samples of 16 bits or fewer.
 fn slim(cs: &Codestream, reduce: u32, area: Rect) -> bool {
     output_specs(cs, reduce, area)
         .iter()
         .all(|s| s.precision <= 16)
 }
 
-/// A plane of samples at their own size: a byte each up to 8 bits, else two.
 #[derive(Default)]
 struct Plane {
     bytes: Vec<u8>,
     words: Vec<u16>,
 }
 
-/// Rows a sink takes at a time from planes held at the samples' own size.
 const HANDED: usize = 32;
 
-/// The rows of tiles of a [`Row`] being decoded, and where its tiles write them.
 struct Lane {
     out: Out,
     view: Arc<(Vec<OutputSpec>, Dst)>,
-    /// The row's planes when they are held at the samples' own size.
     planes: Vec<Plane>,
 }
 
 impl Lane {
-    /// Planes for `specs` at the samples' own size, cleared, and where tiles write them.
     fn slim(&mut self, specs: &[OutputSpec]) -> Result<Dst> {
         crate::reserve(limit(specs)? * 2)?;
         self.planes.resize_with(specs.len(), Plane::default);
@@ -1006,8 +956,6 @@ impl Lane {
         Ok(Dst::Slim(rows.collect()))
     }
 
-    /// Hands the row's planes held at the samples' own size to `sink`, widened, [`HANDED`]
-    /// rows at a time where the components are all of one size, else whole.
     fn hand_slim(&mut self, specs: &[OutputSpec], sink: Sink) -> Result<()> {
         let even = specs
             .windows(2)
@@ -1047,22 +995,15 @@ struct Tiles<'r, 's> {
     plans: &'r TilePlans,
     reduce: u32,
     rows: &'r [Row],
-    /// Whether the tiles are decoded whole, into 4-byte samples, rather than stripe by
-    /// stripe into the samples handed on.
     whole: bool,
-    /// Whether the rows of tiles are held at the samples' own size.
     slim: bool,
-    /// Caller-owned target planes, when decoding directly without intermediate row rings.
     planes: Option<Planes<'r>>,
-    /// The open rows, by row round a ring (only slot bookkeeping when `planes` is set).
     lanes: Vec<Mutex<Lane>>,
     hand: Mutex<Hand<'s>>,
-    /// Whether a thread is handing rows on, and the first row not yet handed.
     handing: AtomicBool,
     handed: AtomicUsize,
     stop: AtomicBool,
     failed: Mutex<Option<Error>>,
-    /// The warnings of each tile that had any.
     warned: Mutex<Vec<(u32, Vec<Error>)>>,
     unstarted: AtomicUsize,
 }
@@ -1073,7 +1014,6 @@ impl<'r> Tiles<'r, '_> {
         self.stop.store(true, SeqCst);
     }
 
-    /// Readies the rows of row `r` and queues its tiles.
     fn start<'x>(&'x self, s: &rayon::Scope<'x>, r: usize) {
         let row = &self.rows[r];
         if self.planes.is_none() {
@@ -1107,7 +1047,6 @@ impl<'r> Tiles<'r, '_> {
         }
     }
 
-    /// Decodes tile `t` of row `r` into the row's rows.
     fn tile(&self, r: usize, t: u32) {
         let (cs, row) = (self.cs, &self.rows[r]);
         let threads = rayon::current_num_threads();
@@ -1225,11 +1164,6 @@ impl<'r> Tiles<'r, '_> {
         drop(tile);
     }
 
-    /// Hands on the rows that are done, in order, and opens the rows after them.
-    ///
-    /// Never waits for another thread that is handing on: the sink may run parallel work,
-    /// and a thread helping with it can take a tile of this run and come here. Such a thread
-    /// leaves; the one handing on looks again once it is done.
     fn hand<'x>(&'x self, s: &rayon::Scope<'x>) {
         let ready = || {
             let r = self.handed.load(SeqCst);
@@ -1279,7 +1213,6 @@ impl<'r> Tiles<'r, '_> {
     }
 }
 
-/// [`needed`], or `None` where `area` takes in every tile-component of `tile` whole.
 fn wanted(cs: &Codestream, tile: &Tile, reduce: u32, area: Rect) -> Option<Vec<Vec<Vec<bool>>>> {
     let whole = |tc: &TileComponent| {
         let top = &tc.resolutions[tc.resolutions.len() - 1];
@@ -1511,9 +1444,6 @@ fn stream_band<'a>(
     Ok(true)
 }
 
-/// Largest magnitude, sums of two neighbours included, that reversible synthesis of the
-/// resolutions `res` by `plan` can reach given the bit-planes the code-blocks of each band
-/// carry.
 pub(super) fn reach(k: &Coding, res: &[geom::Resolution], plan: &super::image::Plan) -> u64 {
     let ht = k.tc.coding.block_style.ht();
     let mb = |r: usize, bi: usize| {
@@ -1544,8 +1474,6 @@ pub(super) fn reach(k: &Coding, res: &[geom::Resolution], plan: &super::image::P
     lifted(&bands)
 }
 
-/// Largest magnitude, sums of two neighbours included, that reversible synthesis reaches from
-/// bands bounded by `bands`: the lowest band, then three per level in synthesis order.
 fn lifted(bands: &[u64]) -> u64 {
     let mut top = 0;
     let mut ll = bands[0];
@@ -1563,28 +1491,19 @@ pub(super) struct TileRow<'a> {
     pub(super) preps: &'a [Prep<'a>],
     pub(super) cuts: &'a [Rect],
     pub(super) areas: &'a [Rect],
-    /// Threads the row is decoded with.
     pub(super) threads: usize,
 }
 
-/// Stripes whose code-blocks are decoded ahead of the one being lifted, at least.
 const AHEAD: usize = 1;
 
 const SHORT: u32 = 64;
 
-/// Block rows of the finest bands of HT code-blocks decoded ahead of the one being lifted:
-/// with one, a band holds the block row its lines are read from and the next, which threads
-/// are decoding.
 const BLOCK_ROWS: u64 = 1;
 
 const PANEL: u64 = 64;
 
-/// Columns a panel has at least however many threads there are: a narrower one lifts its
-/// rows at a cost the threads it would feed never win back.
 const WIDE: u64 = 512;
 
-/// Columns of each panel of a row `width` wide whose `tasks` tiles and components share
-/// `threads` threads, in whole [`PANEL`]s.
 fn panel_step(width: u64, threads: usize, tasks: usize) -> u64 {
     let want = (threads.div_ceil(tasks) as u64).min(width.div_ceil(WIDE).max(1));
     (width / PANEL).div_ceil(want).max(1) * PANEL
@@ -1594,15 +1513,12 @@ const SHARE: u64 = 1 << 15;
 
 const CODED: u64 = 1 << 14;
 
-/// Samples a job of block rows holds at least, where its lane has that many to decode.
 const SMALL_JOB: usize = 4096;
 
 type Reads = Vec<Vec<Vec<u32>>>;
 
-/// The levels of one component of a panel.
 struct Lifts<T> {
     up: Chain<T>,
-    /// The floating-point levels under a chain of fixed ones, where there are any.
     low: Option<Chain<f32>>,
 }
 
@@ -1611,9 +1527,7 @@ struct Panel<T> {
     areas: Vec<Rect>,
     ws: Vec<Window>,
     at: Vec<Vec<usize>>,
-    /// Each component's levels; components are lifted apart, on different threads.
     chains: Vec<Mutex<Lifts<T>>>,
-    /// The lane of the first component; the others have the lanes after it.
     lane: usize,
 }
 
@@ -1636,8 +1550,6 @@ impl<'a> TileRow<'a> {
         want.min(self.cuts.len() / 8).max(AHEAD)
     }
 
-    /// Block rows of the finest bands decoded ahead of the one being lifted: classic
-    /// code-blocks take several times as long to decode as HT ones, so more of them.
     fn block_rows(&self) -> u64 {
         let ht = self.preps[0].codings[0].tc.coding.block_style.ht();
         BLOCK_ROWS << !ht as u32
@@ -1923,7 +1835,6 @@ impl<'a> TileRow<'a> {
         Ok(None)
     }
 
-    /// Lifts stripe `i` of component `j` of `pan`, from the band rows `seen` holds.
     fn lift<T: Coef>(&self, i: usize, pan: &Panel<T>, j: usize, strip: &Strip<T>, seen: &Seen<T>) {
         let (full, at) = (&pan.ws[j], &pan.at[j][..]);
         let mut c = sched::lock(&pan.chains[j]);
@@ -1959,9 +1870,6 @@ impl<'a> TileRow<'a> {
         up.run(i, &src);
     }
 
-    /// Writes the rows of stripe `i` of `pan`, whose components are all lifted, where the
-    /// sink takes them from; not if 16-bit samples might have overflowed in one. Whether
-    /// they were written, and if so whether 16-bit samples still hold the next stripe.
     fn pack<T: Coef>(
         &self,
         i: usize,
@@ -1987,30 +1895,18 @@ impl<'a> TileRow<'a> {
     }
 }
 
-/// What a planned stripe reads, by tile and component.
 type Snapshot<T> = Arc<Vec<Vec<Seen<T>>>>;
 
-/// Where the panels of a stripe write its rows.
 struct Stage {
     specs: Vec<OutputSpec>,
     dst: Dst,
 }
 
-/// A component of a panel with nothing to lift.
 const IDLE: u8 = 0;
-/// One whose job is queued.
 const QUEUED: u8 = 1;
 const RUNNING: u8 = 2;
-/// A running one that may have been given a stripe it has not looked at.
 const KICKED: u8 = 3;
 
-/// A tile row lifted with no thread waiting on another. A component of a panel lifts
-/// stripe `s` once its band rows are decoded, the panel's stripe `s - 1` is written out and
-/// the sink has had stripe `s - slots`, whose output slot the panel takes. The component
-/// lifted last writes the panel's rows; whoever finishes a stripe last hands it on, readies
-/// the slot for the stripe after and plans the stripes that may then be decoded. A job lifts
-/// while it can and leaves; finished block rows, written panels, hand-offs and planning
-/// queue it again.
 struct Roll<'r, 'a, T> {
     row: &'r TileRow<'a>,
     strips: &'r [Vec<Strip<'a, T>>],
@@ -2024,39 +1920,27 @@ struct Roll<'r, 'a, T> {
     skip: usize,
     gap: bool,
     direct: bool,
-    /// Stripes the sink has had, or passed over.
     handed: AtomicUsize,
     planned: AtomicUsize,
     planning: AtomicBool,
     stop: AtomicBool,
-    /// Whether 16-bit samples overflowed, or might in the next stripe.
     retry: AtomicBool,
     jobs: Mutex<Vec<Job<'a, T>>>,
-    /// What each planned stripe reads, by stripe round a ring.
     seen: Vec<Mutex<Option<Snapshot<T>>>>,
-    /// Snapshots no stripe holds any more, for the next to fill.
     spare: Mutex<Vec<Snapshot<T>>>,
-    /// Block-row jobs of each planned stripe still to run; a job may finish after the
-    /// stripe has gone to the sink, so these are not reused.
     due: Vec<AtomicUsize>,
-    /// By output slot: the rows, where panels write them, and the panels yet to.
     outs: Vec<Mutex<Out>>,
     stages: Vec<Mutex<Arc<Stage>>>,
     left: Vec<AtomicUsize>,
     hand: Mutex<Hand<'r>>,
-    /// By panel and output slot: components yet to be lifted.
     lifted: Vec<AtomicUsize>,
-    /// By panel: stripes written out.
     packed: Vec<AtomicUsize>,
-    /// Panel and component of each unit of lifting.
     units: Vec<(usize, usize)>,
-    /// By unit: the next stripe, and the state of its job.
     next: Vec<AtomicUsize>,
     state: Vec<AtomicU8>,
 }
 
 impl<'r, 'a, T: Coef> Roll<'r, 'a, T> {
-    /// Sees to it that unit `u` looks for a stripe to lift.
     fn kick<'s>(&'s self, sc: &Scope<'_, 's, 'a>, u: usize) {
         let st = &self.state[u];
         let mut cur = st.load(SeqCst);
@@ -2093,7 +1977,6 @@ impl<'r, 'a, T: Coef> Roll<'r, 'a, T> {
         }
     }
 
-    /// Lifts the next stripe of unit `u` if it can; whether it did.
     fn step<'s>(&'s self, sc: &Scope<'_, 's, 'a>, u: usize) -> bool {
         let s = self.next[u].load(SeqCst);
         let (p, j) = self.units[u];
@@ -2141,7 +2024,6 @@ impl<'r, 'a, T: Coef> Roll<'r, 'a, T> {
         true
     }
 
-    /// Hands the stripes that are done to the sink, in order.
     fn hand<'s>(&'s self, sc: &Scope<'_, 's, 'a>) {
         let mut h = sched::lock(&self.hand);
         loop {
@@ -2212,15 +2094,12 @@ impl<'r, 'a, T: Coef> Roll<'r, 'a, T> {
         self.kick_all(sc);
     }
 
-    /// The next stripe to plan, if the sink is near enough to it.
     fn due(&self) -> Option<usize> {
         let t = self.planned.load(SeqCst);
         let near = self.handed.load(SeqCst) + self.slots + self.ahead;
         (t < self.n && t < near && !self.stop.load(SeqCst)).then_some(t)
     }
 
-    /// Plans the stripes that are due, unless another thread is planning: that one looks
-    /// again once it is done.
     fn plan<'s>(&'s self, sc: &Scope<'_, 's, 'a>) {
         while self.due().is_some() {
             if self.planning.swap(true, SeqCst) {
@@ -2233,7 +2112,6 @@ impl<'r, 'a, T: Coef> Roll<'r, 'a, T> {
         }
     }
 
-    /// Queues the block rows stripe `t` reads that are not yet decoding.
     fn plan_one<'s>(&'s self, sc: &Scope<'_, 's, 'a>, t: usize) {
         let mut jobs = sched::lock(&self.jobs);
         let mut parts = Vec::new();
@@ -2297,9 +2175,7 @@ impl<'r, 'a, T: Coef> Roll<'r, 'a, T> {
     }
 }
 
-/// The sink, and how far the stripes of a tile row have been handed to it.
 struct Hand<'s> {
-    /// The first stripe the sink has yet to take.
     next: usize,
     sink: Sink<'s>,
     sent: Result<()>,

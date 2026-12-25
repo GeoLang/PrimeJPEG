@@ -1,50 +1,29 @@
-//! Error type shared by every parser and coder.
-
 use std::fmt;
 
-/// Parse, decode and encode errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// Input ends before a complete structure.
     Truncated {
-        /// Structure being read.
         what: &'static str,
-        /// Byte offset where the input ended.
         offset: usize,
     },
-    /// A marker other than the one required at this position.
     BadMarker {
-        /// Name of the required marker.
         expected: &'static str,
-        /// Marker code found instead.
         found: u16,
-        /// Byte offset of the found marker.
         offset: usize,
     },
-    /// Values that break the standard or the file format.
     Invalid {
-        /// Structure or parameter at fault.
         what: &'static str,
-        /// What is wrong with it.
         detail: String,
     },
-    /// Valid input outside what this implementation handles.
     Unsupported {
-        /// Feature or structure concerned.
         what: &'static str,
-        /// What is not handled.
         detail: String,
     },
-    /// An allocation the memory limit or the system refused.
     Memory {
-        /// Bytes asked for.
         bytes: u64,
     },
-    /// A row source cannot start again from its first row.
     Rewind,
-    /// Reading or writing a file failed.
     Io {
-        /// The system's message.
         detail: String,
     },
 }
@@ -91,5 +70,4 @@ impl From<std::io::Error> for Error {
     }
 }
 
-/// Result with [`Error`].
 pub type Result<T> = std::result::Result<T, Error>;

@@ -5,7 +5,6 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::process::ExitCode;
 
-/// FNV-1a, a byte at a time.
 struct Fnv(u64);
 
 impl Default for Fnv {

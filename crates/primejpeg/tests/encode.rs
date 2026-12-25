@@ -1432,9 +1432,6 @@ fn output_does_not_depend_on_thread_count() {
     }
 }
 
-/// Byte targets met by a running slope, in one piece and in bands, from rows (one lane a
-/// component) and from memory: pictures of more blocks than a running slope waits for, and of
-/// more rows than it trails by.
 #[test]
 fn running_byte_targets_do_not_depend_on_thread_count() {
     let image = Image {
@@ -1634,7 +1631,6 @@ fn fixed_layer_planes_set_each_layer() {
     }
 }
 
-/// Lossless saves are pinned byte for byte, so work on the lossy path cannot move them.
 #[test]
 fn lossless_bytes_stay_pinned() {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;

@@ -1,24 +1,15 @@
-//! Coding while the wavelet runs: band rows are gathered into strips a code-block high as the
-//! transform hands them over, so a block is coded as soon as its rows are there.
-
 use super::dwt::{Lift, Stream};
 use super::{BandData, Samples};
 use crate::decode::geom::{Band, Rect, Resolution};
 use crate::decode::simd::wide;
 use std::sync::Mutex;
 
-/// Band samples that may be kept as `i16` when every value of a code-block row fits.
 pub(super) trait Narrow: Lift<Work = Self> {
     const NARROW: bool;
-    /// Largest magnitude in `v` and whether every value fits in `i16`.
     fn scan(v: &[Self]) -> (f64, bool);
-    /// Appends `v`, which fits, to `out`.
     fn short(v: &[Self], out: &mut Vec<i16>);
     fn from_short(v: i16) -> Self;
-    /// `v` as a reversible sample, for levels handed on to a wider chain.
     fn int(v: Self) -> i32;
-    /// Appends `v` scaled by `inv` as [`super::block::Src::Quant`] holds samples: magnitudes that
-    /// fit eleven bits, as the caller has seen to; returns the largest magnitude in `v`.
     fn quant(_: &[Self], _: f64, _: &mut Vec<i16>) -> f64 {
         unreachable!("only float bands are quantised in their strips")
     }
@@ -204,13 +195,10 @@ impl Narrow for f32 {
     }
 }
 
-/// The loops of the x86 module for Arm's vector unit.
 #[cfg(target_arch = "aarch64")]
 mod pack {
     use std::arch::aarch64::*;
 
-    /// [`super::Narrow::quant`] of floats four at a time, as many as `v` holds; returns their
-    /// largest magnitude.
     #[target_feature(enable = "neon")]
     pub(super) fn quant(v: &[f32], inv: f64, out: &mut [i16]) -> f32 {
         let scale = vdupq_n_f64(inv * 16.0);
@@ -327,13 +315,6 @@ mod pack {
 mod narrow {
     use crate::encode::unit::*;
 
-    /// [`super::Narrow::quant`] of floats four at a time, up to the first four with a scaled
-    /// magnitude that is not a number below 2^31; returns the samples done and their largest
-    /// magnitude.
-    ///
-    /// # Safety
-    ///
-    /// On an Intel processor, one with SSE4.1 and SSSE3.
     #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sse4.1,ssse3"))]
     pub(super) unsafe fn quant(v: &[f32], inv: f64, out: &mut [i16]) -> (usize, f32) {
         let (scale, big) = (f64x2_splat(inv * 16.0), f64x2_splat(2147483648.0));
@@ -509,7 +490,6 @@ mod avx512 {
     }
 }
 
-/// Spent code-block row buffers, reused so new rows land on pages already mapped.
 pub(super) struct Pool<T> {
     pub rows: Mutex<Vec<Vec<T>>>,
     pub short: Mutex<Vec<Vec<i16>>>,
@@ -524,7 +504,6 @@ impl<T> Default for Pool<T> {
     }
 }
 
-/// A spent buffer from `pool` holding `n` values without wasting more than a quarter of it.
 pub(super) fn spare<V>(pool: &Mutex<Vec<Vec<V>>>, n: usize) -> Vec<V> {
     let mut pool = pool.lock().expect("unpoisoned");
     let fit = (0..pool.len())
@@ -555,7 +534,6 @@ struct Strip<T> {
     short: Vec<i16>,
     wide: bool,
     peak: f64,
-    /// The quantiser's inverse step, where rows are kept quantised in 16 bits.
     quant: Option<f64>,
 }
 
@@ -572,7 +550,6 @@ impl<T: Narrow> Strip<T> {
         }
     }
 
-    /// Takes whole band rows, kept as `i16` while every value of the code-block row fits.
     fn take(&mut self, rows: &[T], cx: &Cx<T>, out: &mut Vec<BandData>) {
         let r = self.band.rect;
         let w = r.width() as usize;
@@ -677,19 +654,15 @@ impl<T: Narrow> Strip<T> {
     }
 }
 
-/// Forward transform of one tile-component fed rows in order; band rows are gathered into
-/// code-block rows.
 pub(super) struct Chain<T: Narrow> {
     levels: Vec<Stream<T>>,
     map: Vec<[usize; 3]>,
     strips: Vec<Strip<T>>,
     wrap: fn(Vec<T>) -> Samples,
-    /// The deeper levels, lifted on 32-bit lanes, when these lanes are too narrow for them.
     tail: Option<Box<Chain<i32>>>,
     ll: Vec<i32>,
 }
 
-/// Where a chain sends the LL band of its last level.
 struct Tail<'a, 'b> {
     chain: &'a mut Option<Box<Chain<i32>>>,
     cx: Option<&'a Cx<'b, i32>>,
@@ -722,15 +695,12 @@ impl<T: Narrow> Chain<T> {
         }
     }
 
-    /// Keeps the rows of each band whose inverse step `inv` gives quantised in 16 bits.
     pub fn quantise(&mut self, inv: impl Fn(&Band) -> Option<f64>) {
         for s in &mut self.strips {
             s.quant = inv(&s.band);
         }
     }
 
-    /// [`Chain::new`] lifting only its first `short` levels and handing the LL band of the last
-    /// of them to a 32-bit chain, wrapped by `int`, for the deeper ones.
     pub fn split(
         resolutions: &[Resolution],
         wrap: fn(Vec<T>) -> Samples,
@@ -749,8 +719,6 @@ impl<T: Narrow> Chain<T> {
         ch
     }
 
-    /// Takes the next `n` rows of the tile-component of width `w`, written in parallel by
-    /// `fill(row, i)`; finished code-block rows go to `out`. `deep` serves the 32-bit levels.
     pub fn fill(
         &mut self,
         n: usize,

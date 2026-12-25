@@ -1,5 +1,3 @@
-//! PGX reader and writer (the conformance test format).
-
 use super::pnm::number;
 use super::rows::RowSource;
 use super::{Samples, Source};
@@ -113,7 +111,6 @@ impl Header {
     }
 }
 
-/// Reads a PGX file.
 pub fn read(data: &[u8]) -> Result<Component> {
     let h = header(data)?;
     let mut v = Vec::new();
@@ -124,7 +121,6 @@ pub fn read(data: &[u8]) -> Result<Component> {
     })
 }
 
-/// PGX rows pulled from the file as they are needed.
 #[derive(Debug)]
 pub struct Rows {
     data: Source,
@@ -134,7 +130,6 @@ pub struct Rows {
 }
 
 impl Rows {
-    /// Reads the header of `data`.
     pub fn new(data: Source) -> Result<Rows> {
         let head = header(&data)?;
         Ok(Rows {
@@ -195,7 +190,6 @@ impl RowSource for Rows {
     }
 }
 
-/// Streams one component as PGX stripe by stripe.
 #[derive(Debug)]
 pub struct Writer<W> {
     out: W,
@@ -204,7 +198,6 @@ pub struct Writer<W> {
 }
 
 impl<W: std::io::Write> Writer<W> {
-    /// Writes the header of `height` rows of a component like `first`.
     pub fn new(mut out: W, first: &Component, height: u32) -> Result<Self> {
         let sign = if first.signed { '-' } else { '+' };
         let (p, w) = (first.precision, first.width);
@@ -220,7 +213,6 @@ impl<W: std::io::Write> Writer<W> {
         })
     }
 
-    /// Appends the rows of `stripe`.
     pub fn rows(&mut self, stripe: &Component) -> Result<()> {
         let b = self.bytes;
         self.buf.clear();
@@ -231,14 +223,12 @@ impl<W: std::io::Write> Writer<W> {
         Ok(())
     }
 
-    /// Flushes the rows written and returns the sink.
     pub fn finish(mut self) -> Result<W> {
         self.out.flush()?;
         Ok(self.out)
     }
 }
 
-/// Writes a component as PGX.
 pub fn write(c: &Component) -> Vec<u8> {
     let mut w = Writer::new(Vec::new(), c, c.height).expect("writes to memory");
     w.rows(c).expect("writes to memory");

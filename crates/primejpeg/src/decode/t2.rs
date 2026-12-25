@@ -1,5 +1,3 @@
-//! Packet header and tile-part parsing (Annex B).
-
 use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -17,17 +15,11 @@ use crate::codestream::{
 use crate::error::{Error, Result};
 use crate::io::source;
 
-/// A list that holds its first `N` items in place and moves them all to the heap when one
-/// more comes. A code-block seldom has more than a segment or two, and a tile has too many
-/// code-blocks to give each a heap block of its own.
 #[derive(Debug, Clone)]
 pub struct Few<T, const N: usize> {
     held: [T; N],
-    /// Every item once there are more than `N`. Boxed, so that a list that never outgrows
-    /// `held` costs one pointer more than its items.
     #[allow(clippy::box_collection)]
     more: Option<Box<Vec<T>>>,
-    /// Items in `held` while `more` is `None`.
     len: u32,
 }
 
@@ -42,7 +34,6 @@ impl<T: Default, const N: usize> Default for Few<T, N> {
 }
 
 impl<T: Default, const N: usize> Few<T, N> {
-    /// Appends `item`.
     pub fn push(&mut self, item: T) {
         let n = self.len as usize;
         match &mut self.more {
@@ -60,14 +51,12 @@ impl<T: Default, const N: usize> Few<T, N> {
         }
     }
 
-    /// Appends default items until there are `n`.
     pub fn grow(&mut self, n: usize) {
         while self.len() < n {
             self.push(T::default());
         }
     }
 
-    /// Drops the items after the first `n`.
     pub fn truncate(&mut self, n: usize) {
         match &mut self.more {
             Some(more) => more.truncate(n),
@@ -121,22 +110,16 @@ impl<'a, T, const N: usize> IntoIterator for &'a Few<T, N> {
     }
 }
 
-/// One codeword segment of a code-block.
 #[derive(Debug, Clone, Default)]
 pub struct Segment {
-    /// Coding passes in the segment.
     pub passes: u32,
-    /// Segment bytes, joined across layers.
     pub data: Vec<u8>,
 }
 
-/// Bytes of a codeword segment where they lie in the file, for a tile whose packets are
-/// read without copying them: one run of them, and the coding passes that came with it.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Span {
     pub(crate) at: usize,
     pub(crate) len: u32,
-    /// The segment.
     pub(crate) seg: u16,
     pub(crate) passes: u16,
 }
@@ -147,26 +130,16 @@ impl Span {
     }
 }
 
-/// Code-block state accumulated from packet headers.
 #[derive(Debug, Clone)]
 pub struct CodeBlock {
-    /// Code-block rectangle in subband coordinates.
     pub rect: Rect,
-    /// Included in some packet so far.
     pub included: bool,
-    /// Missing most significant bit-planes.
     pub zero_bitplanes: u32,
-    /// Length indicator state (Lblock).
     pub lblock: u32,
-    /// Coding passes read so far.
     pub passes: u32,
-    /// HT or classic block coding, once known.
     pub ht: Option<bool>,
-    /// Some segment has nonzero length.
     pub coded: bool,
-    /// Codeword segments, of a tile whose packets were copied out of the file.
     pub segments: Few<Segment, 0>,
-    /// The segments of a tile read without copying, in place of `segments`.
     pub(crate) spans: Few<Span, 1>,
 }
 
@@ -186,48 +159,33 @@ impl Default for CodeBlock {
     }
 }
 
-/// Code-blocks of one subband within a precinct.
 #[derive(Debug, Clone, Default)]
 pub struct PrecinctBand {
-    /// Code-blocks per row.
     pub blocks_wide: usize,
-    /// Code-blocks in raster order.
     pub blocks: Carved<CodeBlock>,
     trees: TagTree,
 }
 
-/// A precinct of one resolution.
 #[derive(Debug, Clone, Default)]
 pub struct Precinct {
-    /// Subbands of the resolution, in band order.
     pub bands: Carved<PrecinctBand>,
 }
 
-/// Packet data of one tile-component.
 #[derive(Debug, Clone)]
 pub struct TileComponent {
-    /// Tile-component rectangle.
     pub rect: Rect,
-    /// Horizontal sub-sampling.
     pub dx: u32,
-    /// Vertical sub-sampling.
     pub dy: u32,
-    /// Effective coding parameters.
     pub coding: ComponentCoding,
-    /// Decomposition levels in decomposition order.
     pub levels: Vec<Level>,
-    /// Resolutions, lowest first.
     pub resolutions: Vec<Resolution>,
-    /// Precincts per resolution.
     pub precincts: Vec<Vec<Precinct>>,
 }
 
-/// Headers of every tile-part of `tile`.
 pub fn tile_headers(cs: &Codestream, tile: u32) -> Vec<&HeaderParams> {
     cs.parts(tile).map(|p| &p.header).collect()
 }
 
-/// Effective coding and decomposition of component `c` in `tile` after COD, COC, DFS and ADS.
 pub fn tile_coding(cs: &Codestream, tile: u32, c: u16) -> Result<(ComponentCoding, Vec<Level>)> {
     let headers = tile_headers(cs, tile);
     let tile_winner = headers
@@ -287,24 +245,15 @@ pub fn tile_coding(cs: &Codestream, tile: u32, c: u16) -> Result<(ComponentCodin
     Ok((coding, tree))
 }
 
-/// A tile with its packets read.
 #[derive(Debug, Clone)]
 pub struct Tile {
-    /// Tile index.
     pub index: u32,
-    /// Tile rectangle on the reference grid.
     pub rect: Rect,
-    /// Tile-components.
     pub components: Vec<TileComponent>,
-    /// Quality layers.
     pub layers: u16,
-    /// Packets read.
     pub packets: usize,
-    /// Body bytes consumed by those packets.
     pub bytes_used: usize,
-    /// Body bytes in the tile's tile-parts.
     pub bytes_total: usize,
-    /// Damaged packets skipped when the codestream is not strict.
     pub warnings: Vec<Error>,
 }
 
@@ -323,7 +272,6 @@ impl TileComponent {
     }
 }
 
-/// Code-blocks precinct `p` of `res` holds across its bands, counted without building it.
 fn precinct_blocks(res: &Resolution, p: u32) -> u64 {
     res.bands
         .iter()
@@ -340,8 +288,6 @@ fn precinct_blocks(res: &Resolution, p: u32) -> u64 {
         .sum()
 }
 
-/// Checks that the code-blocks of the precincts not built yet would fit in memory, so that
-/// a header declaring a vast grid is refused rather than failing in an allocation.
 fn reserve_precincts(tile: &Tile) -> Result<()> {
     let mut blocks = 0u64;
     for tc in &tile.components {
@@ -357,7 +303,6 @@ fn reserve_precincts(tile: &Tile) -> Result<()> {
     crate::reserve_bounded(blocks.saturating_mul(2 * size_of::<CodeBlock>() as u64 + 48))
 }
 
-/// Where this thread carves the tables of the precincts it builds from.
 #[derive(Default)]
 struct Carvers {
     bands: Carver<PrecinctBand>,
@@ -481,9 +426,6 @@ fn order(tile: &Tile, entries: &[OrderEntry], limit: usize) -> Vec<PacketId> {
     packet_order(tile.rect, &comps, entries, limit)
 }
 
-/// The first `limit` packets in the order of `entries`. A reader passes the bytes it has,
-/// each packet taking one at least, so that layers and precincts declared by the million
-/// over a few bytes cost those bytes' worth.
 pub(crate) fn packet_order(
     rect: Rect,
     comps: &[OrderComponent],
@@ -562,17 +504,12 @@ pub(crate) fn packet_order(
     out
 }
 
-/// Reads every packet of tile `tile_index`.
 pub fn read_tile(cs: &Codestream, data: &[u8], tile_index: u32) -> Result<Tile> {
     read_tile_spans(cs, data, tile_index, None, None, false, None)
 }
 
-/// Packets a decode reads, per component, resolution and precinct; `None` for every one.
 pub(crate) type Need<'a> = &'a (dyn Fn(&Tile) -> Option<Vec<Vec<Vec<bool>>>> + Sync);
 
-/// Reads tile `tile_index` keeping segments as ranges of `data`; with PLT, packets that `need`
-/// leaves out are stepped over unread. For a decode without its `reduce` highest levels,
-/// which then leaves code-blocks the passes the codestream's tolerance asks for.
 pub(crate) fn read_tile_lazy(
     cs: &Codestream,
     data: &[u8],
@@ -587,8 +524,6 @@ pub(crate) fn read_tile_lazy(
 }
 
 impl CodeBlock {
-    /// Leaves the block its first `keep` coding passes. A codeword segment cut short keeps
-    /// its bytes: a decoder stops where its passes end.
     pub(super) fn cut(&mut self, keep: u32) {
         if self.passes <= keep {
             return;
@@ -616,11 +551,6 @@ impl CodeBlock {
         self.passes = keep;
     }
 
-    /// Leaves an HT block, of `coded` bit-planes, the fewest passes that bring every sample
-    /// down to bit-plane `spare` or under. Its passes come in sets, each one plane finer: a
-    /// cleanup pass that codes every plane down to its own, in a segment by itself, then two
-    /// passes that refine the plane below (T.814 clause 7.1). A cleanup pass cannot be
-    /// decoded in part, so what can go is a set's refinement, and the sets after it.
     pub(super) fn cut_ht(&mut self, coded: u32, spare: u32) {
         // Passes and bytes of each segment: cleanup and refinement in turn.
         let mut parts: Vec<(u32, u64)> = Vec::new();
@@ -701,29 +631,21 @@ fn plt_lengths(cs: &Codestream, data: &[u8], parts: &[&TilePart]) -> Option<Vec<
     Some(out)
 }
 
-/// Position of one packet in the tile body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PacketSpan {
-    /// Quality layer.
     pub layer: u16,
-    /// Resolution.
     pub resolution: u32,
-    /// Component.
     pub component: usize,
-    /// Precinct.
     pub precinct: u32,
-    /// Body offset just past the packet.
     pub end: usize,
 }
 
-/// Packets of a tile in codestream order.
 pub fn packet_spans(cs: &Codestream, data: &[u8], tile_index: u32) -> Result<Vec<PacketSpan>> {
     let mut spans = Vec::new();
     read_tile_spans(cs, data, tile_index, Some(&mut spans), None, false, None)?;
     Ok(spans.into_iter().map(|(s, _)| s).collect())
 }
 
-/// Reads a tile and returns each packet with the segment lengths of its header.
 pub fn packet_lengths(
     cs: &Codestream,
     data: &[u8],
@@ -734,8 +656,6 @@ pub fn packet_lengths(
     Ok((tile, spans))
 }
 
-/// Packet data of a tile where it starts in the tile's packets, and its place in the file when
-/// the tile is read a part at a time.
 type Piece<'a> = (usize, &'a [u8], Option<Range<usize>>);
 
 pub(crate) struct TilePlan {
@@ -1348,7 +1268,6 @@ fn ppm_headers(cs: &Codestream, data: &[u8], tile_index: u32) -> Result<Vec<u8>>
     Ok(out)
 }
 
-/// Segment lengths of one packet header: band, block and (segment, passes, bytes).
 pub type Lengths = Vec<(usize, usize, Vec<(usize, u32, usize)>)>;
 
 #[derive(Debug, Clone, Copy)]
@@ -1398,8 +1317,6 @@ fn read_header(
     }
 }
 
-/// Builds the tables of a precinct for the first packet that brings it anything, if the
-/// code-blocks of all the precincts built so far, `built`, fit in memory.
 fn open(
     prec: &mut Precinct,
     (res, p): (&Resolution, u32),
@@ -1425,26 +1342,18 @@ fn open(
     Ok(())
 }
 
-/// Packets a tile has at least for its tables to be built ahead of its header walk.
 const AHEAD_FROM: usize = 2048;
 
-/// Packets the tables built ahead go beyond the walk, at most, and code-blocks a precinct
-/// built ahead has, at most: what the walk may never open costs little.
 const AHEAD: usize = 512;
 const AHEAD_BLOCKS: u64 = 64;
 
-/// Precincts built ahead of the header walk, each with the packet that first brings it,
-/// in packet order.
 struct Ahead {
     rx: std::sync::mpsc::Receiver<Vec<(usize, Precinct)>>,
     held: std::collections::VecDeque<(usize, Precinct)>,
-    /// The packet the walk is reading.
     k: usize,
 }
 
 impl Ahead {
-    /// The precinct built for the packet being read, if one was; those built for packets
-    /// before it, whose precincts they did not open, go.
     fn take(&mut self) -> Option<Precinct> {
         loop {
             while let Some(&(k, _)) = self.held.front() {
@@ -1461,8 +1370,6 @@ impl Ahead {
     }
 }
 
-/// Builds the tables of the precincts of `packets` in the order of their first packets, a
-/// stretch ahead of the packet the walk is at, `at`, until the walk is `over`.
 fn build_ahead(
     packets: &[PacketId],
     res: &[Vec<Resolution>],
@@ -1521,8 +1428,6 @@ fn build_ahead(
     let _ = tx.send(chunk);
 }
 
-/// Reads the header of a packet of `prec`, precinct `at.1` of resolution `at.0`. An empty
-/// packet leaves the precinct as it is: one that no packet brings anything has no tables.
 #[allow(clippy::too_many_arguments)]
 fn precinct_header(
     prec: &mut Precinct,
@@ -1665,8 +1570,6 @@ pub(crate) fn segment_index_from(style: BlockStyle, first: u32, passes: u32) -> 
     }
 }
 
-/// Adds to `out` the bytes `at` of the tile body made of `parts` of the file, as a piece of
-/// segment `seg` that brings `passes` coding passes.
 fn locate(
     parts: &[Range<usize>],
     seg: usize,

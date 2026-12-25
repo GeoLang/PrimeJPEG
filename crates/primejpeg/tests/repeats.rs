@@ -4,7 +4,6 @@ mod boxes;
 use boxes::{boxed, jpx, repeated};
 use primejpeg::Jp2;
 
-/// A layer header box registering codestreams `numbers`.
 fn registered(numbers: &[u16]) -> Vec<u8> {
     let mut body = vec![0, 1, 0, 1];
     for n in numbers {

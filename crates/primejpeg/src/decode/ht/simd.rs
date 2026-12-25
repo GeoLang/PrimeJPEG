@@ -1,6 +1,3 @@
-//! The kernels that turn a quad row's decoded codewords and its MagSgn bits into samples, one for
-//! each vector unit and a plain one.
-
 use super::{Cleanup, Pair, Stream, Word, bits_at, rows};
 
 #[derive(Clone, Copy)]
@@ -44,7 +41,6 @@ fn isa() -> Isa {
     Isa::Scalar
 }
 
-/// Decodes VLC and MagSgn for every quad row; false when a magnitude does not fit 31 bits with its sign.
 pub(super) fn cleanup(c: Cleanup<u32>) -> bool {
     match isa() {
         #[cfg(target_arch = "aarch64")]
@@ -61,7 +57,6 @@ pub(super) fn cleanup(c: Cleanup<u32>) -> bool {
     }
 }
 
-/// Runs `f` compiled for the widest vector unit and bit-manipulation set the CPU has.
 #[inline(always)]
 pub(super) fn tuned<R>(f: impl FnOnce() -> R) -> R {
     #[cfg(target_arch = "x86_64")]
@@ -138,7 +133,6 @@ mod neon {
 
     use super::{Cleanup, Word, rows, scalar};
 
-    /// Quads in the widest row a code-block has, with room for a vector's reach.
     const QUADS: usize = 512 + 8;
 
     #[target_feature(enable = "neon")]
@@ -148,18 +142,11 @@ mod neon {
         vcombine_u32(vcreate_u32(lo), vcreate_u32(hi))
     }
 
-    /// MagSgn bits of a quad whose exponent bound is `u`.
     fn length(e: u32, u: u32) -> u32 {
         let rho = e >> 4 & 0xF;
         rho.count_ones() * u - (e >> 12 & rho).count_ones()
     }
 
-    /// The exponent bounds of a row's quads, as [`super::Row::bounds`] gives them, and the
-    /// MagSgn bits each quad takes, four quads at a time and without a branch on what a quad
-    /// holds; false when a bound does not fit a word.
-    ///
-    /// With every length known before a sample is read, a quad's place in the stream no
-    /// longer waits for the quad before it to be decoded.
     #[target_feature(enable = "neon")]
     fn bounds(
         e: &[u32],

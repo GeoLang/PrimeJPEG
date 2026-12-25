@@ -1,34 +1,23 @@
-//! Tile, resolution, subband, precinct and code-block geometry.
-
 use crate::codestream::{ComponentCoding, Siz};
 
-/// Half-open rectangle `[x0, x1) x [y0, y1)`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Rect {
-    /// Left edge, inclusive.
     pub x0: u32,
-    /// Top edge, inclusive.
     pub y0: u32,
-    /// Right edge, exclusive.
     pub x1: u32,
-    /// Bottom edge, exclusive.
     pub y1: u32,
 }
 
 impl Rect {
-    /// Width; 0 when inverted.
     pub fn width(&self) -> u32 {
         self.x1.saturating_sub(self.x0)
     }
-    /// Height; 0 when inverted.
     pub fn height(&self) -> u32 {
         self.y1.saturating_sub(self.y0)
     }
-    /// Has no area.
     pub fn is_empty(&self) -> bool {
         self.width() == 0 || self.height() == 0
     }
-    /// Overlap with `o`, empty when they do not meet.
     pub fn intersect(&self, o: &Rect) -> Rect {
         let (x0, y0) = (self.x0.max(o.x0), self.y0.max(o.y0));
         Rect {
@@ -40,7 +29,6 @@ impl Rect {
     }
 }
 
-/// Image area on the reference grid.
 pub fn image_rect(siz: &Siz) -> Rect {
     Rect {
         x0: siz.x0,
@@ -50,7 +38,6 @@ pub fn image_rect(siz: &Siz) -> Rect {
     }
 }
 
-/// `ceil(v / 2^s)`.
 pub fn ceil_shift(v: u32, s: u32) -> u32 {
     if s >= 32 {
         return (v != 0) as u32;
@@ -58,19 +45,14 @@ pub fn ceil_shift(v: u32, s: u32) -> u32 {
     ((v as u64 + (1u64 << s) - 1) >> s) as u32
 }
 
-/// `floor(v / 2^s)`.
 pub fn floor_shift(v: u32, s: u32) -> u32 {
     if s >= 32 { 0 } else { v >> s }
 }
 
-/// Tile `tile` clipped to the image area, on the reference grid; a tile that overlaps its
-/// neighbours (T.801 I.4.2) takes in the column and row it shares with them.
 pub fn tile_rect(siz: &Siz, tile: u32) -> Rect {
     tile_span(siz, tile, true)
 }
 
-/// The part of tile `tile` whose samples go to the image: all of it, but for the column and
-/// row it shares with an overlapping neighbour whose samples are taken there (T.801 I.4.3).
 pub fn tile_owned(siz: &Siz, tile: u32) -> Rect {
     tile_span(siz, tile, false)
 }
@@ -103,7 +85,6 @@ fn tile_span(siz: &Siz, tile: u32, shared: bool) -> Rect {
     Rect { x0, y0, x1, y1 }
 }
 
-/// Least common multiple, of sub-sampling factors.
 pub(crate) fn lcm(a: u64, b: u64) -> u64 {
     let gcd = |mut a: u64, mut b: u64| {
         while b != 0 {
@@ -114,7 +95,6 @@ pub(crate) fn lcm(a: u64, b: u64) -> u64 {
     a / gcd(a, b) * b
 }
 
-/// Tile-component rectangle for sub-sampling `dx`, `dy`.
 pub fn tile_component_rect(tile: Rect, dx: u8, dy: u8) -> Rect {
     let dx = dx as u32;
     let dy = dy as u32;
@@ -126,21 +106,15 @@ pub fn tile_component_rect(tile: Rect, dx: u8, dy: u8) -> Rect {
     }
 }
 
-/// Subband orientation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Orientation {
-    /// Low-pass in both directions.
     Ll,
-    /// High-pass horizontally.
     Hl,
-    /// High-pass vertically.
     Lh,
-    /// High-pass in both directions.
     Hh,
 }
 
 impl Orientation {
-    /// Nominal gain in bits: 0 for LL, 1 for HL and LH, 2 for HH.
     pub fn gain_bits(self) -> u32 {
         match self {
             Orientation::Ll => 0,
@@ -150,21 +124,15 @@ impl Orientation {
     }
 }
 
-/// Further splits of a detail subband (Part 2 arbitrary decomposition).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tree {
-    /// Not split.
     Leaf,
-    /// Split code and the resulting subtrees.
     Split(u8, Vec<Tree>),
 }
 
-/// One decomposition level.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Level {
-    /// Split code: 1 both directions, 2 horizontal, 3 vertical.
     pub split: u8,
-    /// Sub-level trees of each detail subband.
     pub details: Vec<Tree>,
 }
 
@@ -176,7 +144,6 @@ fn children(split: u8) -> usize {
     }
 }
 
-/// Horizontal and vertical halvings of a split code.
 pub fn split_dirs(split: u8) -> (u32, u32) {
     match split {
         1 => (1, 1),
@@ -207,7 +174,6 @@ fn sub_tree(cur: &mut Cursor, depth: u8, max: u8) -> Tree {
     Tree::Split(split, kids)
 }
 
-/// Decomposition levels, in decomposition order, from DFS split codes and ADS sub-level structure.
 pub fn decomposition(levels: u32, dfs: &[u8], sublevels: &[u8], structure: &[u8]) -> Vec<Level> {
     let theta = |lev: usize| -> u8 {
         sublevels
@@ -260,94 +226,59 @@ pub fn decomposition(levels: u32, dfs: &[u8], sublevels: &[u8], structure: &[u8]
     out
 }
 
-/// A subband of one resolution.
 #[derive(Debug, Clone)]
 pub struct Band {
-    /// Orientation.
     pub orientation: Orientation,
-    /// Subband rectangle in its own coordinates.
     pub rect: Rect,
-    /// Index in quantization step order.
     pub index: usize,
-    /// Nominal gain in bits.
     pub gain: u32,
-    /// Decomposition level.
     pub level: u32,
-    /// Number of one-dimensional halvings from the tile-component.
     pub n2: u32,
-    /// Precinct width exponent in the subband.
     pub pbx: u32,
-    /// Precinct height exponent in the subband.
     pub pby: u32,
-    /// Code-block width exponent, limited by the precinct.
     pub cb_w: u32,
-    /// Code-block height exponent, limited by the precinct.
     pub cb_h: u32,
-    /// Code-block partition horizontal anchor.
     pub ax: u32,
-    /// Code-block partition vertical anchor.
     pub ay: u32,
 }
 
-/// Synthesis plan of one resolution.
 #[derive(Debug, Clone)]
 pub enum Synth {
-    /// The next lower resolution.
     Lower,
-    /// A subband, by index into `Resolution::bands`.
     Band(usize),
-    /// Inverse split of `Rect` with the given code from its parts.
     Split(u8, Rect, Vec<Synth>),
 }
 
-/// Geometry of one resolution of a tile-component.
 #[derive(Debug, Clone)]
 pub struct Resolution {
-    /// Resolution number; 0 is the lowest.
     pub r: u32,
-    /// Resolution rectangle.
     pub rect: Rect,
-    /// Horizontal halvings from the tile-component.
     pub hshift: u32,
-    /// Vertical halvings from the tile-component.
     pub vshift: u32,
-    /// Precinct width exponent.
     pub ppx: u32,
-    /// Precinct height exponent.
     pub ppy: u32,
-    /// Precinct columns.
     pub precincts_wide: u32,
-    /// Precinct rows.
     pub precincts_high: u32,
-    /// Column of the first precinct on the precinct grid.
     pub px0: i64,
-    /// Row of the first precinct on the precinct grid.
     pub py0: i64,
-    /// Precinct partition horizontal anchor.
     pub ax: u32,
-    /// Precinct partition vertical anchor.
     pub ay: u32,
-    /// Subbands coded at this resolution.
     pub bands: Vec<Band>,
-    /// Synthesis plan; `None` for resolution 0.
     pub synth: Option<Synth>,
 }
 
 impl Resolution {
-    /// Number of precincts.
     pub fn precinct_count(&self) -> u32 {
         // Not `saturating_mul`: summed over resolutions, its vector form sends LLVM 23's
         // WebAssembly SIMD instruction selection into endless recursion.
         (self.precincts_wide as u64 * self.precincts_high as u64).min(u32::MAX as u64) as u32
     }
 
-    /// Precinct grid cell of precinct `p`.
     pub fn precinct_cell(&self, p: u32) -> (i64, i64) {
         let w = self.precincts_wide.max(1);
         (self.px0 + (p % w) as i64, self.py0 + (p / w) as i64)
     }
 
-    /// Area of precinct `p` within `band`.
     pub fn precinct_in_band(&self, p: u32, band: &Band) -> Rect {
         let (m, n) = self.precinct_cell(p);
         let bx0 = band.ax as i64 + (m << band.pbx);
@@ -370,7 +301,6 @@ fn ceil_div(v: i64, s: u32) -> i64 {
     -((-v) >> s.min(62))
 }
 
-/// Part `j` of `r` after a split with code `split`.
 pub fn split_rect(r: Rect, split: u8, j: usize) -> Rect {
     let (hx, hy) = match (split, j) {
         (1, 1) => (Some(true), Some(false)),
@@ -459,22 +389,15 @@ fn grow(
     }
 }
 
-/// Coding parameters that shape resolutions, bands and blocks.
 #[derive(Debug)]
 pub struct CodingShape<'a> {
-    /// Precinct and code-block partition anchor.
     pub anchor: (u32, u32),
-    /// Decomposition levels in decomposition order.
     pub levels: &'a [Level],
-    /// Precinct size exponents, lowest resolution first.
     pub precincts: &'a [(u8, u8)],
-    /// Code-block width exponent.
     pub xcb: u32,
-    /// Code-block height exponent.
     pub ycb: u32,
 }
 
-/// Resolutions of tile-component `tc` under Part 1 dyadic decomposition.
 pub fn resolutions(tc: Rect, coding: &ComponentCoding) -> Vec<Resolution> {
     let levels = decomposition(coding.levels as u32, &[], &[], &[]);
     shaped_resolutions(
@@ -489,7 +412,6 @@ pub fn resolutions(tc: Rect, coding: &ComponentCoding) -> Vec<Resolution> {
     )
 }
 
-/// Resolutions of tile-component `tc`, lowest first.
 pub fn shaped_resolutions(tc: Rect, shape: &CodingShape) -> Vec<Resolution> {
     let nl = shape.levels.len();
     let mut rects = vec![tc];

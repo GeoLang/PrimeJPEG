@@ -37,7 +37,6 @@ unsafe impl GlobalAlloc for Counted {
 #[global_allocator]
 static A: Counted = Counted;
 
-/// One measurement at a time: the counts are the whole process's.
 static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn peak(w: u32, h: u32, reversible: bool) -> usize {
@@ -99,8 +98,6 @@ fn stripe_decode_holds_one_block_row_of_each_band() {
     }
 }
 
-/// A codestream of under a hundred bytes that declares `w` by `h` samples, a component
-/// sub-sampled 238 to 1 across, 32 levels and a tile without a packet.
 fn hollow(w: u32, h: u32) -> Vec<u8> {
     let mut file = vec![0xFF, 0x4F, 0xFF, 0x51, 0, 41, 0, 0];
     for v in [w, h, 0, 0, w, h, 0, 0] {
@@ -134,7 +131,6 @@ fn many_levels_of_a_hollow_picture_cost_no_memory() {
     assert!(got < 16 << 20, "{got} bytes");
 }
 
-/// Fails if parsing the file `make` returns takes more than a small multiple of its size.
 fn parse_stays_near_file_size(make: impl FnOnce() -> Vec<u8>) {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let file = make();
@@ -149,21 +145,18 @@ fn parse_stays_near_file_size(make: impl FnOnce() -> Vec<u8>) {
 
 const HEADERS: usize = 1000;
 
-/// A file of [`HEADERS`] codestreams that all take `header` from the JP2 header box.
 fn many_codestreams(header: &[u8]) -> Vec<u8> {
     let mut rest = boxed(b"jp2c", &hollow(8, 8));
     rest.extend(boxed(b"jp2c", &[]).repeat(HEADERS - 1));
     jpx(header, &rest)
 }
 
-/// A file of [`HEADERS`] compositing layers that all take `header` from the JP2 header box.
 fn many_layers(header: &[u8]) -> Vec<u8> {
     let mut rest = boxed(b"jp2c", &hollow(8, 8));
     rest.extend(boxed(b"jplh", &[]).repeat(HEADERS));
     jpx(header, &rest)
 }
 
-/// A palette box of 255 columns of 256 entries.
 fn wide_palette() -> Vec<u8> {
     let mut body = vec![1, 0, 255];
     body.extend([7; 255]);
@@ -171,14 +164,12 @@ fn wide_palette() -> Vec<u8> {
     boxed(b"pclr", &body)
 }
 
-/// A box of `kind` that counts its `entry`s first, with as many as it can have.
 fn full_box(kind: &[u8; 4], entry: &[u8]) -> Vec<u8> {
     let mut body = u16::MAX.to_be_bytes().to_vec();
     body.extend(entry.repeat(u16::MAX as usize));
     boxed(kind, &body)
 }
 
-/// A registration box of 10,000 entries for codestream 0.
 fn long_registration() -> Vec<u8> {
     let mut body = vec![0, 1, 0, 1];
     body.extend([0, 0, 1, 1, 0, 0].repeat(10_000));

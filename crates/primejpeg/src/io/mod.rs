@@ -1,5 +1,3 @@
-//! Image file readers and writers: TIFF, PNG, JPEG, BMP, TGA, PNM, PAM, PFM, PGX and raw.
-
 pub mod bmp;
 pub mod jpeg;
 pub mod pfm;
@@ -10,7 +8,6 @@ pub mod raw;
 pub mod rows;
 pub mod scale;
 pub(crate) mod source;
-pub mod tga;
 pub mod tiff;
 pub mod vix;
 pub mod yuv;
@@ -23,63 +20,40 @@ use crate::error::{Error, Result};
 use crate::jp2::{Colour, Meta, PixelFormat, Resolution};
 use crate::{Document, Rendered, Space};
 
-/// How raster sample values are stored in `Component::data`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Samples {
-    /// Integers at the component precision.
     Int,
-    /// IEEE half floats, as bit patterns.
     Half,
-    /// IEEE single floats, as bit patterns.
     Float,
 }
 
-/// A TIFF tag carried through as raw bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tag {
-    /// Tag number.
     pub tag: u16,
-    /// Field type.
     pub kind: u16,
-    /// Value count.
     pub count: u64,
-    /// Value bytes in file byte order.
     pub data: Vec<u8>,
 }
 
-/// Colour profile, resolution and descriptive metadata carried between files.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Metadata {
-    /// ICC profile.
     pub icc: Option<Vec<u8>>,
-    /// Capture resolution.
     pub resolution: Option<Resolution>,
-    /// XMP packet.
     pub xmp: Option<Vec<u8>>,
-    /// EXIF data as a TIFF-structured block.
     pub exif: Option<Vec<u8>>,
-    /// IPTC-IIM records.
     pub iptc: Option<Vec<u8>>,
-    /// XML documents.
     pub xml: Vec<String>,
-    /// The palette of an indexed picture, whose colours the channels already hold.
     pub palette: Option<Palette>,
 }
 
-/// The indices and colours of an indexed picture, so that saving can code the indices.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Palette {
-    /// Each sample's entry.
     pub indices: Component,
-    /// Each channel's value for every entry: grey or red, green and blue, then any alpha.
     pub columns: Vec<Vec<i32>>,
-    /// Bits of every value.
     pub bits: u8,
 }
 
 impl Palette {
-    /// The palette of `indices`, refused where JP2 cannot hold it: over 1024 entries or an index
-    /// past the last.
     pub fn new(indices: Component, columns: Vec<Vec<i32>>, bits: u8) -> Option<Palette> {
         let n = columns.first()?.len();
         let fits = (1..=1024).contains(&n)
@@ -93,61 +67,43 @@ impl Palette {
     }
 }
 
-/// An image read from or written to an image file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Raster {
-    /// Channels.
     pub image: Image,
-    /// Number of colour channels.
     pub colours: usize,
-    /// The channel after the colour channels is alpha.
     pub alpha: bool,
-    /// Sample storage.
     pub samples: Samples,
-    /// GeoTIFF tags.
     pub geo: Vec<Tag>,
-    /// Chroma sub-sampling per channel; empty for none.
     pub subsampling: Vec<(u8, u8)>,
-    /// Profile, resolution and descriptive metadata.
     pub meta: Metadata,
 }
 
-/// Mapping of float samples to integers.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Scale {
-    /// Float value mapped to 0.
     pub min: f32,
-    /// Float value mapped to the largest integer.
     pub max: f32,
-    /// Integer precision.
     pub bits: u8,
 }
 
-/// UUID box that records float sample storage and scaling.
 pub const SAMPLES_UUID: [u8; 16] = [
     0x7d, 0x2c, 0x5e, 0x91, 0x3a, 0x48, 0x4f, 0x06, 0x9b, 0x1e, 0x61, 0xd4, 0x05, 0xa7, 0xc3, 0x2f,
 ];
 
-/// UUID box carrying an XMP packet.
 pub const XMP_UUID: [u8; 16] = [
     0xbe, 0x7a, 0xcf, 0xcb, 0x97, 0xa9, 0x42, 0xe8, 0x9c, 0x71, 0x99, 0x94, 0x91, 0xe3, 0xaf, 0xac,
 ];
 
-/// UUID box carrying EXIF data after an `Exif\0\0` header ("JpgTiffExif->JP2").
 pub const EXIF_UUID: [u8; 16] = *b"JpgTiffExif->JP2";
 
-/// UUID box carrying IPTC-IIM records.
 pub const IPTC_UUID: [u8; 16] = [
     0x33, 0xc7, 0xa4, 0xd2, 0xb8, 0x1d, 0x47, 0x23, 0xa0, 0xba, 0xf1, 0xa3, 0xe0, 0x97, 0xad, 0x38,
 ];
 
-/// GeoJP2 UUID box carrying GeoTIFF tags.
 pub const GEOJP2_UUID: [u8; 16] = [
     0xb1, 0x4b, 0xf8, 0xbd, 0x08, 0x3d, 0x4b, 0x43, 0xa5, 0xae, 0x8c, 0xd7, 0xd5, 0xa6, 0xce, 0x03,
 ];
 
 impl Raster {
-    /// A raster without geo tags or sub-sampling.
     pub fn new(image: Image, colours: usize, alpha: bool, samples: Samples) -> Raster {
         Raster {
             image,
@@ -170,12 +126,10 @@ impl Raster {
         crate::reserve(n * 4)
     }
 
-    /// Width of the first channel.
     pub fn width(&self) -> u32 {
         self.image.components.first().map_or(0, |c| c.width)
     }
 
-    /// Height of the first channel.
     pub fn height(&self) -> u32 {
         self.image.components.first().map_or(0, |c| c.height)
     }
@@ -198,7 +152,6 @@ impl Raster {
         Ok(first)
     }
 
-    /// Channel `c` as floats; integers are normalized to 0..1.
     pub fn floats(&self, c: usize) -> Vec<f32> {
         let comp = &self.image.components[c];
         match self.samples {
@@ -216,7 +169,6 @@ impl Raster {
     }
 }
 
-/// Converts an IEEE half float bit pattern.
 pub fn half_to_f32(h: u16) -> f32 {
     let sign = ((h >> 15) as u32) << 31;
     let exp = ((h >> 10) & 0x1F) as u32;
@@ -233,7 +185,6 @@ pub fn half_to_f32(h: u16) -> f32 {
     f32::from_bits(bits)
 }
 
-/// Converts to an IEEE half float bit pattern.
 pub fn f32_to_half(f: f32) -> u16 {
     let x = f.to_bits();
     let sign = ((x >> 16) & 0x8000) as u16;
@@ -316,7 +267,6 @@ fn scale_of(r: &Raster, wanted: Option<Scale>) -> Option<Scale> {
     Some(Scale { min, max, bits: 16 })
 }
 
-/// Converts a raster to an encoder image and sets the matching JP2 options in `o`.
 pub fn prepare(r: &Raster, scale: Option<Scale>, o: &mut Options) -> Result<Image> {
     let mut image = r.image.clone();
     let mut note = None;
@@ -482,7 +432,6 @@ fn uuid_box(out: &mut Vec<u8>, id: &[u8; 16], body: &[u8]) {
     out.extend_from_slice(body);
 }
 
-/// Converts a rendered document back to a raster, restoring float samples and geo tags from its boxes.
 pub fn from_rendered(doc: &Document, file: &[u8], rendered: Rendered) -> Result<Raster> {
     let space = rendered.space.clone();
     let mut image = rendered.image;
@@ -529,9 +478,6 @@ pub fn from_rendered(doc: &Document, file: &[u8], rendered: Rendered) -> Result<
     Ok(r)
 }
 
-/// Reads the integers of `image` as the numbers a JPX pixel format box says they are, by channel
-/// in order: 16-bit floats with 10 mantissa bits are kept as half floats, every other float or fixed
-/// point format becomes single floats. Integer, mantissa and exponent channels are left as they are.
 fn reinterpret(image: &mut Image, formats: &[(u16, PixelFormat)]) -> Samples {
     let format = |i: usize| formats.iter().find(|f| f.0 as usize == i).map(|f| f.1);
     let real =
@@ -569,8 +515,6 @@ fn reinterpret(image: &mut Image, formats: &[(u16, PixelFormat)]) -> Samples {
     if half { Samples::Half } else { Samples::Float }
 }
 
-/// Reads every component's integers as floats of its precision with `exponent` exponent bits,
-/// for files that hold float bit patterns without saying so.
 pub fn as_floats(r: &mut Raster, exponent: u8) {
     let formats: Vec<(u16, PixelFormat)> = r
         .image
@@ -585,8 +529,6 @@ pub fn as_floats(r: &mut Raster, exponent: u8) {
     r.samples = reinterpret(&mut r.image, &formats);
 }
 
-/// The bit pattern of `f` as a float of `bits` bits with `e` exponent bits (bias 2^(e-1) - 1),
-/// rounded to the nearest, ties to even; too large goes to infinity.
 pub fn float_pattern(f: f32, bits: u32, e: u32) -> u32 {
     let m = bits - 1 - e;
     let sign = (f.is_sign_negative() as u32) << (bits - 1);
@@ -627,7 +569,6 @@ pub fn float_pattern(f: f32, bits: u32, e: u32) -> u32 {
     sign | (field as u32) << m | (q as u32 & ((1u32 << m) - 1))
 }
 
-/// The value of an IEEE-style float of `bits` bits with `m` mantissa bits, exponent bias 2^(e-1) - 1.
 fn float(v: u32, bits: u32, m: u32) -> f32 {
     let Some(e) = bits
         .checked_sub(1 + m)
@@ -653,8 +594,6 @@ fn float(v: u32, bits: u32, m: u32) -> f32 {
     (sign * x) as f32
 }
 
-/// Resolution, XML, XMP, EXIF and IPTC of a JP2 file, and its ICC profile when samples rendered
-/// in `space` were left unconverted.
 pub fn metadata(doc: &Document, file: &[u8], space: &Space) -> Metadata {
     let mut m = Metadata::default();
     let Some(jp2) = &doc.jp2 else {
@@ -738,25 +677,19 @@ fn restore(r: &mut Raster, note: &str) -> Result<()> {
     Ok(())
 }
 
-/// Output file options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WriteOptions {
-    /// Deflate-compress TIFF strips.
     pub deflate: bool,
-    /// Write BigTIFF.
     pub bigtiff: bool,
-    /// Store TIFF integers of other than 8 or 16 bits packed at their own depth.
     pub packed: bool,
 }
 
-/// Lowercase extension of `path`; empty when there is none.
 pub fn extension(path: &str) -> String {
     path.rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
         .unwrap_or_default()
 }
 
-/// Reads an image file, choosing the reader by extension; `raw` describes YUV input.
 pub fn read(path: &str, data: &[u8], raw: Option<yuv::Layout>) -> Result<Raster> {
     let ext = extension(path);
     let unsupported = || Error::Unsupported {
@@ -776,7 +709,6 @@ pub fn read(path: &str, data: &[u8], raw: Option<yuv::Layout>) -> Result<Raster>
         "jpg" | "jpeg" | "jfif" => jpeg::read(data)?,
         "tif" | "tiff" | "btf" | "tf8" => tiff::read(data)?,
         "bmp" | "dib" => bmp::read(data)?,
-        "tga" => tga::read(data)?,
         "pfm" => pfm::read(data)?,
         "pam" => pnm::read_pam(data)?,
         "vix" => vix::read_frame(data, &vix::header(data)?, 0)?,
@@ -789,7 +721,6 @@ pub fn read(path: &str, data: &[u8], raw: Option<yuv::Layout>) -> Result<Raster>
     })
 }
 
-/// Writes a picture file, choosing the format by extension.
 pub fn write(path: &str, r: &Raster, o: WriteOptions) -> Result<Vec<u8>> {
     r.reserve()?;
     let ext = extension(path);
@@ -798,7 +729,6 @@ pub fn write(path: &str, r: &Raster, o: WriteOptions) -> Result<Vec<u8>> {
         "btf" | "tf8" => tiff::write(r, o.deflate, true, o.packed),
         "png" => png::write_raster(r),
         "bmp" | "dib" => bmp::write(r),
-        "tga" => tga::write(r),
         "pfm" => pfm::write(r),
         "pam" => pnm::write_pam(r),
         "yuv" | "raw" => yuv::write(r).map(|(b, _)| b),

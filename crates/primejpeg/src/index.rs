@@ -1,40 +1,24 @@
-//! JPIP index boxes (T.808 Annex I): a Codestream Index box locating the headers, tile-parts,
-//! packets and packet headers of a JP2 family file's codestream.
-
 use crate::codestream::{Codestream, markers};
 use crate::decode::t2;
 use crate::error::{Error, Result};
 use crate::jp2::{self, Jp2, Stream};
 
-/// Marker segments of a main or tile header (`mhix`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Header {
-    /// Length of the main header, or of the first tile-part header of a tile.
     pub length: u64,
-    /// Marker code, offset of the length parameter and segment length, grouped by marker code.
     pub segments: Vec<(u16, u64, u16)>,
 }
 
-/// Offset and length of each element of each tile, offsets from the start of the codestream;
-/// `(0, 0)` where an element is missing.
 pub type Rows = Vec<Vec<(u64, u64)>>;
 
-/// The contents of a Codestream Index box.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Index {
-    /// File offset of the codestream (`cptr`).
     pub offset: u64,
-    /// Codestream length.
     pub length: u64,
-    /// The main header (`mhix`).
     pub main: Header,
-    /// Tile-parts of each tile, SOT through the last packet (`tpix`).
     pub tile_parts: Rows,
-    /// Tile-part headers of each tile (`thix`).
     pub tile_headers: Vec<Header>,
-    /// Packets of each component (`ppix`): precincts in sequence-number order, layers within.
     pub packets: Vec<Rows>,
-    /// Packet headers in the same order (`phix`); empty when headers are packed into PPM or PPT.
     pub packet_headers: Vec<Rows>,
 }
 
@@ -65,7 +49,6 @@ fn segments(data: &[u8], mut at: usize, end: u16) -> Result<Vec<(u16, u64, u16)>
     Ok(out)
 }
 
-/// Indexes `cs`, whose bytes `data` start at `offset` in the file.
 pub fn build(cs: &Codestream, data: &[u8], offset: u64) -> Result<Index> {
     let first = cs.tile_parts.first().map_or(data.len(), |p| p.offset);
     let tiles = cs.siz.tile_count() as usize;
@@ -246,7 +229,6 @@ fn faix(rows: &Rows) -> Vec<u8> {
     out
 }
 
-/// The Codestream Index box for `ix`.
 pub fn to_box(ix: &Index) -> Vec<u8> {
     let mut cptr = vec![0, 0, 0, 0];
     cptr.extend_from_slice(&ix.offset.to_be_bytes());
@@ -379,7 +361,6 @@ fn listed<'a>(body: &'a [u8], kind: &[u8; 4]) -> Result<Vec<&'a [u8]>> {
         .collect()
 }
 
-/// Reads a Codestream Index box's contents.
 pub fn parse(body: &[u8]) -> Result<Index> {
     let all = boxes(body)?;
     let mut ix = Index::default();
@@ -429,7 +410,6 @@ pub fn parse(body: &[u8]) -> Result<Index> {
     Ok(ix)
 }
 
-/// The index of a JP2 family file's first codestream, when it has one.
 pub fn read(file: &[u8]) -> Result<Option<Index>> {
     if !jp2::is_jp2(file) {
         return Ok(None);
@@ -442,7 +422,6 @@ pub fn read(file: &[u8]) -> Result<Option<Index>> {
         .transpose()
 }
 
-/// `file` with its index boxes replaced by a Codestream Index box for its codestream.
 pub fn append(file: &[u8]) -> Result<Vec<u8>> {
     if !jp2::is_jp2(file) {
         return Err(Error::Unsupported {

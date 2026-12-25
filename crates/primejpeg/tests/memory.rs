@@ -6,7 +6,6 @@ use primejpeg::decode::{Component, Image};
 use primejpeg::encode::{self, Options};
 use primejpeg::{Document, Error, io};
 
-/// One test at a time: the limit is the whole process's.
 static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
@@ -54,7 +53,6 @@ fn allocations_over_the_memory_limit_are_errors() {
     assert!(stripes().is_ok());
 }
 
-/// Whether `run` is refused under a limit of `bytes` and works without one.
 fn refused_over<T>(bytes: u64, run: impl Fn() -> primejpeg::Result<T>) -> bool {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     primejpeg::set_memory_limit(bytes);

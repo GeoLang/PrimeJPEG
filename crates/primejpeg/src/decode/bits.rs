@@ -1,14 +1,9 @@
-//! Packet header bits as the decoder reads them (T.800 B.10.1): most significant first, with the
-//! stuffed bit after a byte of 0xFF skipped.
-
 use crate::error::{Error, Result};
 
 #[derive(Clone)]
-/// A reader of packet header bits from `data`, byte `pos` on.
 pub(crate) struct BitReader<'a> {
     data: &'a [u8],
     pos: usize,
-    /// The byte being read under the one before it, and the bits of it still unread.
     buf: u32,
     ct: u32,
 }
@@ -23,7 +18,6 @@ impl<'a> BitReader<'a> {
         }
     }
 
-    /// Takes the next byte; after 0xFF it holds seven bits.
     fn byte_in(&mut self) -> Result<()> {
         let b = *self.data.get(self.pos).ok_or(Error::Truncated {
             what: "packet header",
@@ -45,7 +39,6 @@ impl<'a> BitReader<'a> {
         Ok((self.buf >> self.ct) & 1 == 1)
     }
 
-    /// The next `n` bits as a number, first bit highest.
     pub fn bits(&mut self, mut n: u32) -> Result<u32> {
         let mut v = 0u64;
         while n > 0 {
@@ -60,8 +53,6 @@ impl<'a> BitReader<'a> {
         Ok(v as u32)
     }
 
-    /// Reads zero bits, `most` of them at most, and the one bit after them if it comes
-    /// first; returns how many zeros, and whether the one came.
     #[inline]
     pub fn zeros(&mut self, most: u32) -> Result<(u32, bool)> {
         let mut n = 0;
@@ -85,8 +76,6 @@ impl<'a> BitReader<'a> {
         Ok((n, false))
     }
 
-    /// Ends the header and returns the place of the byte after it. A header that ends on 0xFF has
-    /// one more byte, of stuffing alone.
     pub fn align(&mut self) -> Result<usize> {
         if self.buf & 0xFF == 0xFF {
             self.byte_in()?;

@@ -1,59 +1,3 @@
-//! The `primejpeg` command: its arguments, and the info, decode and encode commands. Whole-folder
-//! runs are in a module of their own.
-//!
-//! This crate is the command-line tool; the library is the `primejpeg` crate.
-//!
-//! ```sh
-//! cargo install primejpeg-cli
-//! ```
-//!
-//! # Commands
-//!
-//! ```sh
-//! primejpeg info picture.jp2
-//! primejpeg decode picture.jp2 picture.png
-//! primejpeg encode picture.ppm picture.jp2 --lossless
-//! ```
-//!
-//! `info` prints what a file holds: its size, tiles, components, layers, progression order and
-//! wavelet. `decode` writes TIFF, PNG, BMP, TGA, PNM, PAM, PFM, PGX, YUV or raw, and `encode`
-//! reads those and JPEG and writes a codestream (`.j2k`) or a JP2 file. Run `primejpeg` with no
-//! arguments for every flag.
-//!
-//! # Part of a picture
-//!
-//! ```sh
-//! primejpeg decode big.jp2 part.png --region 4096,4096,1024,1024 --reduce 2
-//! primejpeg decode big.jp2 small.png --size 800x600
-//! ```
-//!
-//! `--region X,Y,W,H` is in full-resolution pixels, `--reduce N` discards the N highest
-//! resolutions, `--layers N` keeps the first N quality layers, and `--size WxH` picks the
-//! smallest resolution at least that large.
-//!
-//! # Encoding
-//!
-//! ```sh
-//! primejpeg encode picture.tif picture.jp2 --lossless
-//! primejpeg encode picture.ppm picture.jp2 --rate 1,0.5 --order RPCL --tiles 512x512
-//! ```
-//!
-//! # Whole folders
-//!
-//! ```sh
-//! primejpeg decode --in-dir scans --out-dir pngs --format png
-//! primejpeg encode --in-dir tiffs --out-dir jp2 --format jp2 --lossless
-//! ```
-//!
-//! Files are processed in parallel within an estimate of the memory they need, 2048 MiB unless
-//! `--memory MiB` says otherwise. The exit code is 1 if any file fails.
-//!
-//! # Threads and damaged files
-//!
-//! `--threads N` sets the worker threads of `decode` and `encode`, as the `PRIMEJPEG_THREADS`
-//! environment variable does. `decode` also takes `--strict`, to fail on a damaged file instead
-//! of decoding what can be recovered, `--memory MiB`, the most it may allocate, and `--quiet`.
-
 mod batch;
 #[cfg(target_vendor = "apple")]
 mod memory;
@@ -69,15 +13,13 @@ use primejpeg::jp2::{Colour, JBox, Meta, Resolution, colour_space_name};
 use primejpeg::orient::Orientation;
 use primejpeg::{Document, Rendered, Space, Stream, io};
 
-/// The commands.
 const COMMANDS: &str = "usage: primejpeg info <file.j2k|file.jp2|file.jph|folder> [--record] [--xml] [--hex N]
          a folder: every file in it, in name order, each under its name
-       primejpeg decode <input> <output.tif|tiff|btf|png|bmp|tga|pam|pfm|pbm|pgm|ppm|pgx|yuv|raw> [decode options]
+       primejpeg decode <input> <output.tif|tiff|btf|png|bmp|pam|pfm|pbm|pgm|ppm|pgx|yuv|raw> [decode options]
        primejpeg encode <input[,input...]> <output.j2k|output.j2c|output.jp2> [options]
        primejpeg encode|decode --in-dir DIR --out-dir DIR --format EXT [--memory MiB] [options]
          every file of DIR, in parallel within MiB (default 2048) of estimated memory; exit 1 if any fails
 ";
-/// Decode options.
 const DECODE: &str = "decode options:
   --reduce N            discard the N highest resolutions
   --layers N            decode the first N quality layers
@@ -119,8 +61,7 @@ const DECODE: &str = "decode options:
   --packed              TIFF integers of 1-7 or 9-15 bits stored packed at their own depth
   --deflate --bigtiff --strict --quiet --threads N --memory MiB
 ";
-/// Encode inputs and their options.
-const INPUTS: &str = "encode inputs: TIFF, BigTIFF, PNG, JPEG, BMP, TGA, PAM, PFM, PBM, PGM, PPM, PGX, YUV or raw; several, separated by commas,
+const INPUTS: &str = "encode inputs: TIFF, BigTIFF, PNG, JPEG, BMP, PAM, PFM, PBM, PGM, PPM, PGX, YUV or raw; several, separated by commas,
   are joined into one image in order
 input options:
   --raw W,H,C,BITS,s|u[,be|le][@DXxDY,...]   planar raw input in this layout
@@ -135,7 +76,6 @@ input options:
   --float-bits N        bits for scaled float samples (default 16; half floats are kept exactly unless scaling is asked for;
                         with --nlt sign they are stored as their sign-magnitude bit patterns)
 ";
-/// Encode options, Part 2 among them.
 const ENCODE: &str = "encode options:
   --lossless            reversible 5/3 coding (the default when no rate is given)
   --irreversible        irreversible 9/7 coding
@@ -270,7 +210,6 @@ Part 2 (ISO/IEC 15444-2) encode options:
   --modes BYPASS_E1|BYPASS_E2  bypass after one (E1), two (E2) or three (both) bit-planes
 ";
 
-/// Prints the help text.
 fn print_usage() {
     for part in [COMMANDS, DECODE, INPUTS, ENCODE] {
         eprint!("{part}");
@@ -296,7 +235,6 @@ fn cap_arenas() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn cap_arenas() {}
 
-/// Runs the command line `std::env::args`.
 #[cfg(target_vendor = "apple")]
 #[global_allocator]
 static MEMORY: memory::Memory = memory::Memory;
@@ -353,8 +291,6 @@ fn settings(args: &mut Vec<String>) -> Result<(), String> {
     Err("--settings nested more than 16 deep".into())
 }
 
-/// The most memory this process has had to itself: pages of mapped files, which the system
-/// keeps for as long as it has room after they are given back, do not count.
 #[cfg(target_os = "macos")]
 fn footprint() -> Option<f64> {
     unsafe extern "C" {
@@ -368,7 +304,6 @@ fn footprint() -> Option<f64> {
     (unsafe { proc_pid_rusage(getpid(), 4, info.as_mut_ptr()) } == 0).then(|| info[30] as f64)
 }
 
-/// A line of what the run took: wall time, processor time and the most memory held.
 fn usage(wall: f64) -> String {
     #[cfg(all(unix, target_pointer_width = "64"))]
     {
@@ -415,10 +350,8 @@ fn usage(wall: f64) -> String {
     format!("{wall:.3} s wall")
 }
 
-/// Commands that run over a whole folder with `--in-dir`.
 const BATCHED: &[&str] = &["encode", "decode"];
 
-/// Runs one command; the exit code is 0 for done and 1 for failed.
 fn run(args: &[&str]) -> ExitCode {
     match args {
         ["--version"] | ["-V"] => {
@@ -465,9 +398,7 @@ fn run(args: &[&str]) -> ExitCode {
     }
 }
 
-/// Set by `--quiet`: notes and warnings are not printed.
 static QUIET: AtomicBool = AtomicBool::new(false);
-/// Bytes of each undescribed box `info` dumps in hex.
 static HEX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 macro_rules! say {
@@ -478,8 +409,6 @@ macro_rules! say {
     };
 }
 
-/// `text` in the user's words: `PRIMEJPEG_MESSAGES` may name a file of `from => to` lines, each
-/// replacing a piece of English wherever it appears in what is printed, in the order given.
 fn tr(text: String) -> String {
     static TABLE: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
     let table = TABLE.get_or_init(|| {
@@ -500,14 +429,12 @@ fn tr(text: String) -> String {
 }
 
 #[derive(Debug, Clone, Copy)]
-/// How much of a codestream to decode: so many bytes, or so many bits per pixel of them.
 enum Budget {
     Bytes(usize),
     Rate(f64),
 }
 
 #[derive(Debug, Clone, Default)]
-/// The decode command's options.
 struct Decode {
     view: View,
     components: Option<Vec<usize>>,
@@ -538,7 +465,6 @@ struct Decode {
     write: io::WriteOptions,
 }
 
-/// The size `--scale` asks for: a factor of the area decoded, or a width and height.
 #[derive(Debug, Clone, Copy)]
 enum Scaled {
     By(f64),
@@ -673,8 +599,6 @@ fn decode(input: &str, output: &str, args: &[&str]) -> Result<(), Box<dyn std::e
     decode_file(input, output, &Decode::parse(args)?)
 }
 
-/// Decodes one file. An output that fails part-way is removed, so that no half-written picture is
-/// left behind.
 fn decode_file(input: &str, output: &str, d: &Decode) -> Result<(), Box<dyn std::error::Error>> {
     let data = io::Source::open(input)?;
     if let Some(path) = &d.index {
@@ -702,7 +626,6 @@ fn decode_file(input: &str, output: &str, d: &Decode) -> Result<(), Box<dyn std:
     done
 }
 
-/// Writes the tiles, tile-parts and packets of `file` with their byte ranges in the codestream.
 fn write_index(path: &str, file: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
     use std::fmt::Write;
     let doc = Document::parse(file)?;
@@ -792,7 +715,6 @@ fn warn(input: &str, warnings: &[primejpeg::Error]) {
     }
 }
 
-/// Brings each component to the depth asked for, by scaling or, where the flag says, by clipping.
 fn rescale(comps: &mut [Component], bits: &[(u8, bool)]) {
     for (i, c) in comps.iter_mut().enumerate() {
         let Some(&(bits, clip)) = bits.get(i).or(bits.last()) else {
@@ -815,7 +737,6 @@ fn rescale(comps: &mut [Component], bits: &[(u8, bool)]) {
     }
 }
 
-/// Repeats the samples of sub-sampled components until all are of one size.
 fn upsample(image: &mut Image) {
     let w = image.components.iter().map(|c| c.width).max().unwrap_or(0);
     let h = image.components.iter().map(|c| c.height).max().unwrap_or(0);
@@ -891,7 +812,6 @@ fn save(path: &str, r: &io::Raster, d: &Decode) -> Result<(), Box<dyn std::error
     Ok(())
 }
 
-/// Decodes or renders the whole view at once and writes it.
 fn write_whole(
     input: &str,
     doc: &Document,
@@ -1002,7 +922,6 @@ fn note(input: &str, space: &Space) {
 
 type File = std::io::BufWriter<std::fs::File>;
 
-/// Output files created so far by the decode under way, for removal if it fails.
 static MADE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 fn create(path: &str) -> primejpeg::Result<File> {
@@ -1013,7 +932,6 @@ fn create(path: &str) -> primejpeg::Result<File> {
     Ok(std::io::BufWriter::with_capacity(1 << 20, file))
 }
 
-/// A picture file written a band of rows at a time.
 enum Out {
     Pnm(io::pnm::Writer<File>),
     Png(io::png::Writer<File>),
@@ -1099,11 +1017,8 @@ impl Out {
     }
 }
 
-/// Output formats written from the whole picture at once, never in bands of rows.
-const WHOLE: &[&str] = &["bmp", "dib", "tga", "pfm", "pam", "pbm"];
+const WHOLE: &[&str] = &["bmp", "dib", "pfm", "pam", "pbm"];
 
-/// Decodes `data` as the options ask and writes the picture, in bands of rows where the output
-/// format and the options allow it.
 fn write_decoded(
     input: &str,
     data: &[u8],
@@ -1265,7 +1180,6 @@ fn write_decoded(
     Ok(())
 }
 
-/// Writes PGM or PPM rows straight from the decoder's interleaved samples.
 fn write_pnm(
     input: &str,
     doc: &Document,
@@ -1384,7 +1298,6 @@ fn scope(s: &str) -> Result<(Option<u32>, Option<usize>), String> {
     Ok((t, c))
 }
 
-/// One `--set` argument: a scope, then the coding settings that differ in it.
 fn set_override(o: &mut primejpeg::encode::Options, v: &str) -> Result<(), String> {
     use primejpeg::encode::{Coding, Override};
     let (head, rest) = v
@@ -1476,8 +1389,6 @@ fn mask(v: &str) -> Result<primejpeg::encode::Mask, Box<dyn std::error::Error>> 
     })
 }
 
-/// A box from a file: a whole box already, or a line naming its four-character type followed by
-/// the contents.
 fn user_box(data: &[u8]) -> Option<Vec<u8>> {
     let whole =
         data.len() >= 8 && u32::from_be_bytes(data[..4].try_into().ok()?) as usize == data.len();
@@ -1497,7 +1408,6 @@ fn user_box(data: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// `P,E` or `PFE` (as `24F8`): float samples kept as P-bit floats with E exponent bits.
 fn float_format(v: &str) -> Result<(u8, u8), String> {
     let (p, e) = v
         .split_once([',', 'F', 'f'])
@@ -1506,8 +1416,6 @@ fn float_format(v: &str) -> Result<(u8, u8), String> {
     Ok((n(p)?, n(e)?))
 }
 
-/// `--label [rect:X,Y,W,H:|ellipse:CX,CY,RX,RY:|layer:N:|codestream:N:]TEXT` as an association
-/// of what the label names, if anything, and the label.
 fn described(v: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     use primejpeg::jp2::{self, RegionDesc};
     let (target, text) = match v.split_once(':') {
@@ -1537,7 +1445,6 @@ fn described(v: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     Ok(jp2::association_box(&parts))
 }
 
-/// Whether `output` names a JP2 or JPX file.
 fn jp2_family(output: &str) -> bool {
     matches!(io::extension(output).as_str(), "jp2" | "jpx" | "jpf")
 }
@@ -1546,7 +1453,6 @@ fn be(b: &[u8]) -> u32 {
     u32::from_be_bytes(b[..4].try_into().expect("four bytes"))
 }
 
-/// A `colr` box body for `--colour`.
 fn colour_spec(v: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     use primejpeg::jp2;
     let (spec, order) = v.rsplit_once('@').unwrap_or((v, ""));
@@ -1731,8 +1637,6 @@ fn splits(v: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-/// Reads the input pictures into one raster, a component after another, with the options their
-/// formats left for the encoder.
 fn read_inputs(
     input: &str,
     args: &[&str],
@@ -1851,7 +1755,6 @@ fn crop(r: &mut io::Raster, (x, y, w, h): (u32, u32, u32, u32)) -> Result<(), St
     Ok(())
 }
 
-/// Full-range YCbCr (sYCC) with both chroma planes averaged over 2x2 samples.
 fn to_420(r: &mut io::Raster) -> Result<(), String> {
     let comps = &mut r.image.components;
     if r.colours != 3 || !r.subsampling.is_empty() || r.samples != io::Samples::Int {
@@ -1897,8 +1800,6 @@ fn to_420(r: &mut io::Raster) -> Result<(), String> {
     Ok(())
 }
 
-/// Takes over what the input file said of itself: metadata always, and colour, alpha and
-/// sub-sampling where it is the only input.
 fn adopt(o: &mut primejpeg::encode::Options, p: primejpeg::encode::Options, single: bool) {
     o.boxes = p.boxes;
     o.icc = p.icc;
@@ -1926,8 +1827,6 @@ fn ints(src: impl io::rows::RowSource + Send + 'static) -> Option<Rows> {
     Some((Box::new(src), r))
 }
 
-/// The input as a source of rows, for encoding without the whole picture in memory; none where the
-/// input or the options need it whole.
 fn row_source(input: &str, args: &[&str]) -> Result<Option<Rows>, Box<dyn std::error::Error>> {
     let shaped = [
         "--crop",
@@ -2097,8 +1996,6 @@ fn encode_with(input: &str, output: &str, args: &[&str]) -> Result<(), Box<dyn s
     index_of(output, args)
 }
 
-/// Writes what `--index`, `--block-stats`, `--jpip-index` and `--layer-info` ask for from the
-/// file just made.
 fn index_of(output: &str, args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     let path = |flag: &str| args.windows(2).find(|w| w[0] == flag).map(|w| w[1]);
     if args.contains(&"--layer-info") {
@@ -2137,7 +2034,6 @@ fn index_of(output: &str, args: &[&str]) -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
-/// Prints the compressed bytes a decode of `view` reads, by quality layer and by resolution.
 fn print_stats(file: &[u8], view: &View) -> Result<(), Box<dyn std::error::Error>> {
     let doc = Document::parse(file)?;
     let data = doc.codestream_bytes(file);
@@ -2174,8 +2070,6 @@ fn print_stats(file: &[u8], view: &View) -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
-/// Writes one CSV row per code-block of `file`: where it is, its missing bit-planes, coding
-/// passes and bytes.
 fn write_block_stats(path: &str, file: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
     use std::fmt::Write;
     let doc = Document::parse(file)?;
@@ -2216,8 +2110,6 @@ type Coding = (
     Option<primejpeg::profile::Profile>,
 );
 
-/// `[cN:][lN:][ll|hl|lh|hh:]W`: a weight for the subbands of a component, level and
-/// orientation.
 fn band_weight(v: &str) -> Result<primejpeg::encode::BandWeight, String> {
     use primejpeg::decode::geom::Orientation;
     let mut parts: Vec<&str> = v.split(':').collect();
@@ -2247,7 +2139,6 @@ fn band_weight(v: &str) -> Result<primejpeg::encode::BandWeight, String> {
     Ok(b)
 }
 
-/// `key=value,...` over the constants of the quality model.
 fn quality_model(m: &mut primejpeg::encode::QualityModel, v: &str) -> Result<(), String> {
     for kv in v.split(',') {
         let (k, x) = kv
@@ -2277,7 +2168,6 @@ fn tile_split(v: &str) -> Result<primejpeg::encode::TilePartSplit, String> {
     })
 }
 
-/// Sub-sampling implied by component sizes, when each size has exactly one factor.
 fn subsampling(image: &Image) -> Option<Vec<(u8, u8)>> {
     let comps = &image.components;
     let w = comps.iter().map(|c| c.width).max()?;
@@ -2296,7 +2186,6 @@ fn subsampling(image: &Image) -> Option<Vec<(u8, u8)>> {
         .collect()
 }
 
-/// The encode command's arguments as encoder options.
 fn options(
     image: &Image,
     mut o: primejpeg::encode::Options,
@@ -2708,7 +2597,6 @@ fn layer_planes(v: &str) -> Result<Vec<Vec<[u8; 3]>>, String> {
         .collect()
 }
 
-/// Runs `one` on `path`, or on every file of a folder in name order, each under its name.
 fn each_file(path: &str, one: impl Fn(&str) -> Result<(), Box<dyn std::error::Error>>) -> ExitCode {
     let run = |p: &str| match one(p) {
         Ok(()) => true,
@@ -2738,8 +2626,6 @@ fn info(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     describe(&data)
 }
 
-/// The codestream with a comment in its main header giving the size every quality layer
-/// brings it to, so a reader can pick layers by size without parsing packets.
 fn with_layer_info(cs: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let parsed = Codestream::parse(cs)?;
     let layers = parsed
@@ -2773,8 +2659,6 @@ fn with_layer_info(cs: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     Ok([&cs[..at], &com, &cs[at..]].concat())
 }
 
-/// The encode options that code a picture as `path` is coded: structure, modes, markers and
-/// the size of every quality layer.
 fn record(path: &str) -> Result<String, Box<dyn std::error::Error>> {
     use primejpeg::codestream::{ComponentCoding, QuantStyle};
     let file = std::fs::read(path)?;
@@ -3009,7 +2893,6 @@ fn record(path: &str) -> Result<String, Box<dyn std::error::Error>> {
     Ok(out.join(" "))
 }
 
-/// Prints a file's structure: boxes, colour, metadata and every marker segment.
 fn describe(data: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
     let doc = Document::parse(data)?;
     if let Some(jp2) = &doc.jp2 {
@@ -3233,7 +3116,6 @@ fn print_box(b: &JBox, depth: usize, data: &[u8]) {
     }
 }
 
-/// Sixteen bytes a line: offset, hex and printable characters.
 fn hex_lines(b: &[u8]) -> Vec<String> {
     b.chunks(16)
         .enumerate()
@@ -3254,7 +3136,6 @@ fn hex_lines(b: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// `info` with `--xml` and `--hex N`.
 fn info_with(path: &str, args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     let mut xml = false;
     let mut it = args.iter();
@@ -3280,8 +3161,6 @@ fn info_with(path: &str, args: &[&str]) -> Result<(), Box<dyn std::error::Error>
     Ok(())
 }
 
-/// The structure of a file as XML: boxes nested as they are, each codestream's image, tiles,
-/// coding and comments.
 fn info_xml(data: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
     use std::fmt::Write;
     let esc = |t: &str| {

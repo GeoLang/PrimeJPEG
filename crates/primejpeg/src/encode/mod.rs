@@ -1,5 +1,3 @@
-//! Codestream encoding and JP2 wrapping.
-
 pub mod block;
 mod census;
 mod colour;
@@ -33,55 +31,35 @@ use crate::decode::geom::{self, CodingShape, Orientation, Rect, Resolution, Synt
 use crate::error::{Error, Result};
 use crate::io::rows::RowSource;
 
-/// Target of one quality layer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Layer {
-    /// Every remaining coding pass.
     All,
-    /// Cumulative codestream size in bytes.
     Bytes(u64),
-    /// Distortion-length slope threshold.
     Slope(f64),
-    /// Fraction of the size of the complete, all-passes codestream.
     Fraction(f64),
-    /// Evenly spaced in slope between the sized layers on each side.
     Interpolated,
-    /// Smallest size whose decoded image reaches this PSNR in dB, checked by decoding.
     Psnr(f64),
-    /// Uncompressed size over this compression ratio.
     Ratio(f64),
 }
 
-/// How tiles are split into tile-parts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TilePartSplit {
-    /// One tile-part per resolution.
     Resolution,
-    /// One tile-part per quality layer.
     Layer,
-    /// One tile-part per component.
     Component,
 }
 
-/// Contrast sensitivity model by component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WeightPreset {
-    /// The luminance model for every component.
     Grey,
-    /// The chroma model for components 1 and 2, with or without a colour transform.
     Chroma,
 }
 
-/// Amplitude weight of the subbands it matches; `None` matches any.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BandWeight {
-    /// Component.
     pub component: Option<usize>,
-    /// Decomposition level, 1 for the finest; the LL band is at the coarsest level.
     pub level: Option<u32>,
-    /// Subband.
     pub orientation: Option<Orientation>,
-    /// Weight.
     pub weight: f64,
 }
 
@@ -93,14 +71,9 @@ impl BandWeight {
     }
 }
 
-/// Visual masking: detail in a block hides error, so rate control weighs its distortion by
-/// `(1 + a / threshold)^-strength`, where `a` is the RMS of its coefficients in quantiser steps.
-/// LL blocks keep full weight.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Masking {
-    /// Activity, in quantiser steps, at which the discount reaches `2^-strength`.
     pub threshold: f64,
-    /// Exponent of the discount.
     pub strength: f64,
 }
 
@@ -113,20 +86,13 @@ impl Default for Masking {
     }
 }
 
-/// Constants of the quality step curve and of the contrast sensitivity model.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct QualityModel {
-    /// Step at quality 100, as a fraction of one sample level.
     pub base: f64,
-    /// Base-2 logarithm of the step growth per quality point.
     pub slope: f64,
-    /// Spatial frequency of the finest subbands, in cycles per degree.
     pub frequency: f64,
-    /// Frequency below which subbands keep full weight.
     pub peak: f64,
-    /// Frequency multiplier for chroma components.
     pub chroma: f64,
-    /// Smallest weight.
     pub floor: f64,
 }
 
@@ -144,13 +110,10 @@ impl Default for QualityModel {
 }
 
 impl QualityModel {
-    /// Irreversible step for `quality` (0 to 100) at `precision` bits, as a fraction of the
-    /// sample range.
     pub fn step(&self, quality: f64, precision: u32) -> f64 {
         self.base / 2f64.powi(precision as i32) * 2f64.powf((100.0 - quality) * self.slope)
     }
 
-    /// Contrast sensitivity weight of a subband at decomposition `level`.
     pub fn weight(&self, chroma: bool, orientation: Orientation, level: u32) -> f64 {
         if orientation == Orientation::Ll {
             return 1.0;
@@ -170,49 +133,30 @@ impl QualityModel {
     }
 }
 
-/// Field sizes of TLM entries; `None` takes the smallest tile index field that fits and 4-byte
-/// lengths.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TlmStyle {
-    /// Bytes per tile index: 0 when every tile has one tile-part and they come in tile order,
-    /// 1 or 2.
     pub index: Option<u8>,
-    /// Bytes per tile-part length: 2 or 4.
     pub length: Option<u8>,
 }
 
-/// Where packed packet headers go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Packed {
-    /// PPM marker segments in the main header.
     Main,
-    /// PPT marker segments in each tile-part header.
     Tile,
 }
 
-/// Region of interest outline on the reference grid.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Shape {
-    /// Axis-aligned rectangle.
     Rect {
-        /// Left edge.
         x: u32,
-        /// Top edge.
         y: u32,
-        /// Width.
         width: u32,
-        /// Height.
         height: u32,
     },
-    /// Axis-aligned ellipse.
     Ellipse {
-        /// Centre x.
         cx: f64,
-        /// Centre y.
         cy: f64,
-        /// Horizontal radius.
         rx: f64,
-        /// Vertical radius.
         ry: f64,
     },
 }
@@ -238,23 +182,15 @@ impl Shape {
     }
 }
 
-/// A grey picture stretched over each component; samples brighter than the threshold are in
-/// the region.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mask {
-    /// Width in samples.
     pub width: u32,
-    /// Height in samples.
     pub height: u32,
-    /// Brightness of each sample from 0 to 1, row after row.
     pub values: Vec<f32>,
-    /// Brightness a sample must pass to be in the region.
     pub threshold: f32,
 }
 
 impl Mask {
-    /// Whether sample (x, y) of a component `w` by `h` lies in the region, the mask being
-    /// interpolated to that size.
     fn contains(&self, x: u32, y: u32, w: u32, h: u32) -> bool {
         let at = |v: u32, n: u32, m: u32| {
             ((v as f64 + 0.5) * m as f64 / n as f64 - 0.5).clamp(0.0, m as f64 - 1.0)
@@ -274,236 +210,110 @@ impl Mask {
     }
 }
 
-/// Region of interest coded with the max-shift method.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Roi {
-    /// Union of these shapes.
     pub shapes: Vec<Shape>,
-    /// Masks, joined to the shapes.
     pub masks: Vec<Mask>,
-    /// Components it applies to; empty for all.
     pub components: Vec<usize>,
-    /// Distortion weight of the region in rate control, in place of shifting it above the
-    /// background; a block counts in proportion to its samples inside the region.
     pub weight: Option<f64>,
-    /// The subbands of this many coarsest decomposition levels count as inside the region.
     pub levels: u8,
-    /// Least shift of the region above the background; the shift is larger where the
-    /// background needs it.
     pub shift: u8,
 }
 
-/// Coding settings that replace the defaults for a tile or component; `None` keeps the default.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Coding {
-    /// Decomposition levels.
     pub levels: Option<u8>,
-    /// Code-block width and height exponents.
     pub block: Option<(u8, u8)>,
-    /// Precinct size exponents, highest resolution first.
     pub precincts: Option<Vec<(u8, u8)>>,
-    /// Code-block style.
     pub modes: Option<BlockStyle>,
-    /// Reversible 5/3 instead of irreversible 9/7.
     pub reversible: Option<bool>,
-    /// Irreversible base step as a fraction of the sample range.
     pub step: Option<f64>,
-    /// Guard bits.
     pub guard_bits: Option<u8>,
-    /// Derived instead of expounded quantization.
     pub derived: Option<bool>,
 }
 
-/// Coding settings scoped to a tile, a component or both.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Override {
-    /// Tile index, or `None` for every tile.
     pub tile: Option<u32>,
-    /// Component index, or `None` for every component.
     pub component: Option<usize>,
-    /// Settings to apply.
     pub coding: Coding,
 }
 
-/// Encoder settings; the default is lossless 5/3 with five levels and 64x64 code-blocks.
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// Reversible 5/3 instead of irreversible 9/7.
     pub reversible: bool,
-    /// Quality layers, lowest first.
     pub layers: Vec<Layer>,
-    /// Decomposition levels.
     pub levels: u8,
-    /// Image area offset on the reference grid.
     pub origin: (u32, u32),
-    /// Tile size; `None` for a single tile.
     pub tile_size: Option<(u32, u32)>,
-    /// Tile grid offset.
     pub tile_origin: (u32, u32),
-    /// Horizontal and vertical sub-sampling per component; missing entries are 1x1.
     pub subsampling: Vec<(u8, u8)>,
-    /// Code-block width and height exponents.
     pub block: (u8, u8),
-    /// Code-block and precinct partitions start one sample later across and down (Part 2). In a
-    /// band one sample longer than a multiple of the block size, the last block is then whole.
     pub anchor: (bool, bool),
-    /// Precinct size exponents, highest resolution first; the last repeats. Empty for maximal precincts.
     pub precincts: Vec<(u8, u8)>,
-    /// Progression order.
     pub progression: Progression,
-    /// Code-block style.
     pub modes: BlockStyle,
-    /// Colour transform on the first three components; `None` applies it when possible.
     pub mct: Option<bool>,
-    /// Write SOP markers before packets.
     pub sop: bool,
-    /// Write EPH markers after packet headers.
     pub eph: bool,
-    /// Tile-part split.
     pub tile_parts: Option<TilePartSplit>,
-    /// Write a TLM marker segment.
     pub tlm: bool,
-    /// Write PLT marker segments.
     pub plt: bool,
-    /// Field sizes of TLM entries.
     pub tlm_style: TlmStyle,
-    /// Starts a new PLT marker segment where the packets of a tile-part move to another
-    /// resolution, layer or component.
     pub plt_split: Option<TilePartSplit>,
-    /// Write the packet lengths of every tile-part in the main header, as PLM marker
-    /// segments. A tile-part whose lengths take over 255 bytes there is refused.
     pub plm: bool,
-    /// Packet bytes after which a tile-part ends and the next packet starts another.
     pub tile_part_bytes: Option<u32>,
-    /// Writes the first tile-part of every tile, then the second of every tile, and so on.
     pub interleave: bool,
-    /// Comment marker text.
     pub comment: Option<String>,
-    /// Guard bits.
     pub guard_bits: u8,
-    /// Derived instead of expounded quantization.
     pub derived: bool,
-    /// Irreversible base step as a fraction of the sample range. Without it or a quality: 1/256
-    /// up to 8 bits, one sample up to 12 bits, 1/4096 past that.
     pub step: Option<f64>,
-    /// Rsiz value; a profile value is checked against the output.
     pub rsiz: u16,
-    /// Main header progression order changes.
     pub poc: Vec<PocEntry>,
-    /// Tile header progression order changes, by tile.
     pub tile_poc: Vec<(u32, Vec<PocEntry>)>,
-    /// Progression order per tile.
     pub tile_progression: Vec<(u32, Progression)>,
-    /// Fewer quality layers for a tile: tile and its count. Its last layer takes everything the
-    /// last layer of the image would, the ones before follow the image's first layers.
     pub tile_layers: Vec<(u32, u16)>,
-    /// Tile and component coding overrides, applied in order.
     pub overrides: Vec<Override>,
-    /// Packed packet headers.
     pub packed: Option<Packed>,
-    /// Region of interest.
     pub roi: Option<Roi>,
-    /// Irreversible step sizes from a quality of 0 to 100; excludes `step`.
     pub quality: Option<f64>,
-    /// A quality factor above 0 to 100 read as JPEG's, by the JPEG 2000 Qfactor guideline
-    /// (WG1 N101553): it scales a base step, and the guideline's visual weights fade toward 1
-    /// from 65 to 97, so 100 is plain mean squared error at about half the digitising noise.
-    /// Excludes `step` and `quality`.
     pub qfactor: Option<f64>,
-    /// Weight subbands by contrast sensitivity.
     pub visual: bool,
-    /// Contrast sensitivity model for the components; implies `visual`.
     pub weight_preset: Option<WeightPreset>,
-    /// Amplitude weights of subbands; every matching weight applies. Distortion scales by the
-    /// square of the weight, and with `quality` the step shrinks by it.
     pub band_weights: Vec<BandWeight>,
-    /// Constants of the quality step curve and of the contrast sensitivity model.
     pub quality_model: QualityModel,
-    /// Discount the distortion of busy blocks in rate control.
     pub masking: Option<Masking>,
-    /// Irreversible steps rounded to the nearest power of two.
     pub pow2_steps: bool,
-    /// Smallest and largest irreversible subband step, as fractions of the sample range.
     pub step_range: Option<(f64, f64)>,
-    /// Irreversible steps of every subband in codestream order, each a fraction of the subband's
-    /// nominal range (the sample range times the gain of the filters that made it); with derived
-    /// quantisation the one of the lowest band only.
     pub abs_steps: Option<Vec<f64>>,
-    /// Reversible range bits of every subband in codestream order, in place of the smallest that
-    /// cannot overflow.
     pub abs_ranges: Option<Vec<u8>>,
-    /// Irreversible steps made powers of two, for 16-bit fixed-point codecs, and coarsened until no
-    /// subband needs over 15 magnitude bits with its guard bits.
     pub fix16: bool,
-    /// Band weights scale irreversible steps even without `quality`.
     pub weighted_steps: bool,
-    /// Float samples kept losslessly as the bit patterns of floats of this many bits and exponent
-    /// bits, read as signed integers, instead of scaled to integers.
     pub float_format: Option<(u8, u8)>,
-    /// JPX pixel formats (`pxfm`) by channel: channel and format word.
     pub pixel_formats: Vec<(u16, u16)>,
-    /// Write a JPX file even where a JP2 one would do.
     pub jpx: bool,
-    /// A JPX compositing layer for each component, showing it as grey, after the first layer the
-    /// JP2 header describes.
     pub layer_per_component: bool,
-    /// Worker threads; the output does not depend on it.
     pub threads: Option<usize>,
-    /// JP2 enumerated colour space; sRGB or greyscale by component count when `None`.
     pub colour_space: Option<u32>,
-    /// The component after the colour channels is alpha.
     pub alpha: bool,
-    /// Serialized boxes written after the JP2 header box.
     pub boxes: Vec<u8>,
-    /// ICC profile written as the JP2 colour specification in place of `colour_space`.
     pub icc: Option<Vec<u8>>,
-    /// Further colour specifications after the first, each the body of a `colr` box.
     pub more_colours: Vec<Vec<u8>>,
-    /// A palette the single component indexes: each channel's value per entry and the bits of
-    /// every value, written as `pclr` and `cmap` boxes.
     pub palette: Option<(Vec<Vec<i32>>, u8)>,
-    /// Capture resolution written in the JP2 header.
     pub resolution: Option<crate::jp2::Resolution>,
-    /// Default display resolution written in the JP2 header.
     pub display: Option<crate::jp2::Resolution>,
-    /// Byte targets set from the whole image, at the cost of a second pass over it. Otherwise
-    /// blocks are coded in one pass and cut where a running slope estimate says nothing further
-    /// can be kept. Either way the bytes are the same at every thread count.
     pub repeatable: bool,
-    /// Two-pass rated saves keep the band samples of the first pass and code the second pass
-    /// from them instead of reading and transforming the image again: faster, at the cost of
-    /// holding every band sample in memory.
     pub keep_strips: bool,
-    /// Part 2 extensions.
     pub part2: Extensions,
-    /// Fraction a size or PSNR target may be missed by on the safe side, to stop searching early.
     pub rate_tolerance: f64,
-    /// Codestream size limit over every layer target; a larger final layer is cut to it.
     pub max_bytes: Option<u64>,
-    /// Code-block bytes allowed for resolutions 0 to `r`, by `r`, lowest resolution first:
-    /// what a decoder reads for the image reduced to resolution `r`.
     pub resolution_caps: Vec<u64>,
-    /// Resolution caps as `resolution_caps` but over one tile, one component or one tile's
-    /// component: tile, component, caps.
     pub scoped_caps: Vec<(Option<u32>, Option<usize>, Vec<u64>)>,
-    /// Components whose bytes count against another component's caps: component and, lowest
-    /// resolution first, the component whose cap each resolution counts in (the last
-    /// repeating). Their own caps then leave those resolutions to the others'.
     pub agg_caps: Vec<(usize, Vec<usize>)>,
-    /// Fixed layer allocation in place of rate control: for each layer, lowest resolution first,
-    /// the bit-planes of each band (LL, or HL, LH, HH) taken through that layer, counted from the
-    /// band's top bit-plane; the last resolution repeats. Needs one `Layer::All` per layer.
     pub fixed_planes: Vec<Vec<[u8; 3]>>,
-    /// `fixed_planes` count from the top bit of the component's depth instead, as the matrix
-    /// of OpenJPEG's fixed allocation does: a block reaching above it has that many more.
     pub fixed_from_depth: bool,
-    /// Samples deeper than this are rounded to this many bits before coding.
     pub target_bits: Option<u8>,
-    /// Irreversible quantisation steps as (exponent, mantissa) per subband in codestream order,
-    /// written as given.
     pub steps: Option<Vec<(u8, u16)>>,
-    /// Image area corner (Xsiz, Ysiz) written in SIZ instead of the one the component sizes
-    /// and sub-sampling give; it must give the same component sizes.
     pub extent: Option<(u32, u32)>,
 }
 
@@ -739,8 +549,6 @@ impl Eff {
         )
     }
 
-    /// Orientation, decomposition level, synthesis norm and gain bits of each subband, in
-    /// codestream order.
     fn bands(&self) -> Vec<(Orientation, u32, f64, u32)> {
         if self.detail.is_some() {
             return self.split_bands();
@@ -787,8 +595,6 @@ impl Eff {
             .collect()
     }
 
-    /// [`Eff::bands`] of a decomposition with split detail subbands, from the low and high
-    /// passes along each axis on the way to every subband.
     fn split_bands(&self) -> Vec<(Orientation, u32, f64, u32)> {
         let side = 1 << 16;
         let res = self.resolutions(Rect {
@@ -898,7 +704,6 @@ impl Options {
             || self.tile_layers.iter().any(|(x, _)| *x == t)
     }
 
-    /// Quality layers of tile `t`.
     fn layers_for(&self, t: u32) -> usize {
         let all = self.layers.len();
         self.tile_layers
@@ -989,11 +794,9 @@ pub(crate) struct Plan {
 enum Samples {
     Empty,
     Int(Vec<i32>),
-    /// Reversible samples of components of 30 bits and more, whose coefficients outgrow 32.
     Long(Vec<i64>),
     Float(Vec<f32>),
     Short(Vec<i16>),
-    /// Float samples quantised as [`block::Src::Quant`] holds them.
     Quant(Vec<i16>),
 }
 
@@ -1010,17 +813,12 @@ fn bit_len(v: u32) -> u32 {
     32 - v.leading_zeros()
 }
 
-/// Bits of a component from which reversible coefficients are kept in 64 bits.
 const DEEP: u8 = 30;
 
-/// Whether reversible coefficients of component `c` are kept in 64 bits.
 fn deep(siz: &Siz, c: usize) -> bool {
     siz.components[c].precision >= DEEP
 }
 
-/// The quality factor's weight exponent and its scaled modulation `alpha * M`, by the JPEG 2000
-/// Qfactor guideline (WG1 N101553): nominal weights below 65, none from 97, a logarithmic
-/// transition in `M` between.
 fn qfactor_fade(q: f64) -> (f64, f64) {
     let m = |q: f64| {
         if q < 50.0 {
@@ -1041,9 +839,6 @@ fn qfactor_fade(q: f64) -> (f64, f64) {
     (e, a1 * (a0 / a1).powf(e) * mq)
 }
 
-/// The square root of the guideline's nominal visual weight of a band of `level` (1 the finest) in
-/// luminance (0), Cb (1) or Cr (2) sub-sampled by `sub`: Table 2, shifted a level along each
-/// halved axis and scaled by the gain of up-sampling it back (Tables 3 and 4).
 fn qfactor_weight(kind: usize, o: Orientation, level: u32, sub: (u8, u8)) -> f64 {
     const HH: [[f64; 5]; 3] = [
         [0.0901, 0.7018, 1.0, 1.0, 1.0],
@@ -1105,12 +900,10 @@ fn csf(f: f64) -> f64 {
     2.6 * (0.0192 + 0.114 * f) * (-(0.114 * f).powf(1.1)).exp()
 }
 
-/// Contrast sensitivity weight of a subband at decomposition `level`, by the default model.
 pub fn visual_weight(chroma: bool, orientation: Orientation, level: u32) -> f64 {
     QualityModel::default().weight(chroma, orientation, level)
 }
 
-/// Irreversible step size for `quality` (0 to 100) at `precision` bits, by the default model.
 pub fn quality_step(quality: f64, precision: u32) -> f64 {
     QualityModel::default().step(quality, precision)
 }
@@ -1294,8 +1087,6 @@ fn validate(image: &Image, opts: &Options, loaded: bool) -> Result<Siz> {
     Ok(siz)
 }
 
-/// Single sample overlap of a tile-component: the kernel's lifting steps, and the width and
-/// height of its cells in the tile-component.
 type Sso = (Lifting, (u32, u32));
 
 fn forward(
@@ -1398,7 +1189,6 @@ fn decompose<T: dwt::Lift>(
     out
 }
 
-/// Splits `data` as `node` does, down to its subbands and the next lower resolution.
 fn split_parts<W: Copy + Default, T>(
     node: &Synth,
     data: Vec<W>,
@@ -1421,8 +1211,6 @@ fn split_parts<W: Copy + Default, T>(
     }
 }
 
-/// Records the low (false) and high (true) passes along each axis from a resolution's split
-/// down to each of its subbands, outermost first.
 fn walk(node: &Synth, x: &mut Vec<bool>, y: &mut Vec<bool>, out: &mut [(Vec<bool>, Vec<bool>)]) {
     match node {
         Synth::Band(i) => out[*i] = (x.clone(), y.clone()),
@@ -1449,8 +1237,6 @@ fn walk(node: &Synth, x: &mut Vec<bool>, y: &mut Vec<bool>, out: &mut [(Vec<bool
     }
 }
 
-/// Synthesis gain along one axis of a coefficient reached by `path`, coarsest pass first: low
-/// (false) or high (true) at each step.
 fn path_norm(path: &[bool], reversible: bool) -> f64 {
     const CAP: usize = 14;
     if path.len() > CAP && path[CAP..].iter().all(|&h| !h) {
@@ -1524,8 +1310,6 @@ struct Plane<'a> {
     stride: usize,
     shift: i32,
     float: bool,
-    /// Rows already level shifted and colour transformed: integers, or `f32` bits for an
-    /// irreversible component.
     ready: bool,
 }
 
@@ -1557,8 +1341,6 @@ impl Plane<'_> {
         &self.data[(y - self.first) * self.stride..][..self.rect.width() as usize]
     }
 
-    /// Sample `s` level shifted in 64 bits, as a component of 30 bits and more needs: an
-    /// unsigned one may fill all 32 bits of `s`.
     fn deep(&self, s: i32) -> i64 {
         match self.shift {
             0 => s as i64,
@@ -1567,7 +1349,6 @@ impl Plane<'_> {
     }
 }
 
-/// Runs `f` compiled for the widest vector unit the CPU has.
 pub(crate) fn simd<R>(f: impl FnOnce() -> R) -> R {
     #[cfg(target_arch = "x86_64")]
     if crate::decode::simd::cap() >= 1 && is_x86_feature_detected!("avx2") {
@@ -1711,18 +1492,14 @@ fn colour(p: &[Plane], out: &mut [(Rect, Samples)]) {
     }
 }
 
-/// Rows read for one step of a streamed encode: per component, or interleaved as stored.
 type Held = (Vec<Vec<i32>>, Vec<u8>);
 type TileBands = (Rect, Vec<(Rect, Vec<Resolution>, Vec<BandData>)>);
-/// Raster input read in order, shared by the transform tasks.
 type Rows<'a> = Mutex<Feed<'a>>;
 
-/// A row source and whether a pass has read from it yet.
 struct Feed<'a> {
     src: &'a mut (dyn RowSource + Send),
     read: bool,
 }
-/// Largest magnitude per tile, component and band.
 type Maxima = Vec<Vec<Vec<f64>>>;
 type TileGeo = (Rect, Vec<(Rect, Vec<Resolution>)>);
 type Quants = (
@@ -1732,7 +1509,6 @@ type Quants = (
     Vec<Option<TileCod>>,
 );
 
-/// Coding parameters shared by the code-blocks of one band.
 struct Spec {
     delta: f64,
     weight: f64,
@@ -1745,7 +1521,6 @@ struct Spec {
     trellis: bool,
 }
 
-/// A code-block, in codestream layout order.
 struct Cell {
     t: u32,
     c: u16,
@@ -1801,7 +1576,6 @@ struct Pools {
     short: stream::Pool<i16>,
     int: stream::Pool<i32>,
     float: stream::Pool<f32>,
-    /// Short band rows go back to the 16-bit chains' pool.
     narrow: bool,
 }
 
@@ -1857,7 +1631,6 @@ impl Chain {
     }
 }
 
-/// Row `y` of component `c` of a tile, level shifted and reversibly colour transformed.
 #[inline(always)]
 fn int_row(p: &[Plane], c: usize, mct: bool, y: usize, o: &mut [i32]) {
     if p[c].ready {
@@ -1888,7 +1661,6 @@ fn int_row(p: &[Plane], c: usize, mct: bool, y: usize, o: &mut [i32]) {
     }
 }
 
-/// [`int_row`] narrowed to the 16 bits the first levels lift on.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f")]
 unsafe fn narrow_avx512(src: &[i32], dst: &mut [i16], shift: i32) {
@@ -2020,7 +1792,6 @@ fn short_row(p: &[Plane], c: usize, mct: bool, y: usize, o: &mut [i16]) {
     narrow_shift(&v[..n], &mut o[..n], shift);
 }
 
-/// Row `y` of component `c` of a tile, level shifted and irreversibly colour transformed.
 #[inline(always)]
 fn float_row(p: &[Plane], c: usize, mct: bool, y: usize, o: &mut [f32]) {
     if p[c].ready {
@@ -2059,20 +1830,15 @@ fn float_row(p: &[Plane], c: usize, mct: bool, y: usize, o: &mut [f32]) {
     }
 }
 
-/// Image rows read and transformed per step of a streamed encode.
 const STRIPE: usize = 8;
-/// Code-blocks per thread waiting or being coded while the transform runs ahead.
 const AHEAD: usize = 8;
 
-/// Cells of one band by code-block row.
 struct Grid {
     cbh: u32,
     j0: u32,
     slots: Vec<Vec<usize>>,
 }
 
-/// What the streaming coder reads a picture through: its samples or rows, the coding of every
-/// tile-component, and the code-block cells in coding order.
 #[derive(Clone, Copy)]
 struct Streamed<'a, 'r> {
     image: &'a Image,
@@ -2085,7 +1851,6 @@ struct Streamed<'a, 'r> {
     cells: &'a [Cell],
 }
 
-/// Disjoint block result slots written once by the job owning each index and read after join.
 struct Slots<R>(Vec<std::cell::UnsafeCell<Option<R>>>);
 
 // SAFETY: `R` is `Send`, each index `k` is written at most once by the unique task assigned `k`,
@@ -2097,10 +1862,6 @@ impl<R> Slots<R> {
         Self((0..len).map(|_| std::cell::UnsafeCell::new(None)).collect())
     }
 
-    /// Writes `value` into slot `k`.
-    ///
-    /// # Safety
-    /// Caller must ensure `k < self.0.len()` and no other thread reads or writes slot `k`.
     unsafe fn set(&self, k: usize, value: R) {
         // SAFETY: caller guarantees exclusive access to slot `k`.
         unsafe { *self.0[k].get() = Some(value) };
@@ -2111,9 +1872,6 @@ impl<R> Slots<R> {
     }
 }
 
-/// Codes every cell as soon as its code-block row leaves the transform, reading the image a
-/// few rows at a time from `rows` or the image; returns the blocks in cell order and the band
-/// maxima.
 #[allow(clippy::too_many_arguments)]
 fn stream_code<R: Send>(
     input: &Streamed,
@@ -2616,67 +2374,40 @@ fn stream_code<R: Send>(
     Ok((blocks, maxima))
 }
 
-/// Band strips of one stripe of a tile, by component.
 type Strips = Vec<(usize, Arc<BandData>)>;
 
-/// Band strips of a streamed pass, kept per tile and stripe when `on` so that the next pass
-/// codes them again without reading or transforming the image.
 #[derive(Default)]
 struct Kept<'a> {
     on: bool,
-    /// Holds blocks in flight to the coders' own share, for saves that let memory go before
-    /// speed: the transform does not run a block row ahead.
     lean: bool,
-    /// Paces the pass: blocks are handed on marked whole while the pace holds.
     pace: Option<&'a Pace>,
-    /// The running slope of a byte target, which blocks are marked with.
     gate: Option<&'a Gate>,
     tiles: std::cell::RefCell<Vec<Vec<Strips>>>,
 }
 
-/// Blocks of a strip in this many that are coded to pace a first pass.
 const PACED: usize = 16;
-/// Bytes a sample that blocks coded whole may run over their target: past it, coding what a
-/// second pass would leave out costs more than that pass does.
 const SLACK: f64 = 1.0 / 64.0;
-/// A strip whose census runs to this many times the pace is not coded ahead.
 const DENSE: f64 = 2.0;
 
-/// Holds a first pass to its byte target while it codes blocks whole. One block in `PACED` of
-/// every strip is coded as the strip leaves the transform, and stands for the strip: the bytes
-/// of the strips so far are held against the target's share of their area. A strip too dense
-/// for the pace by its census alone is not coded ahead; its census stands for it, scaled by
-/// what the coded blocks came to against theirs. Stripes are judged in order with every
-/// component's strips of a stripe together, so the stripe at which the pace is lost does not
-/// depend on threads. Once lost it stays lost.
 struct Pace {
-    /// Bytes a sample the blocks may come to.
     rate: f64,
     run: Mutex<Paced>,
     lost: AtomicBool,
-    /// The blocks coded for the pace, by cell, with the stripe they were coded for, until the
-    /// pass asks for them.
     coded: Mutex<std::collections::HashMap<usize, (usize, Block)>>,
 }
 
 #[derive(Default)]
 struct Paced {
     sum: Weight,
-    /// Stripes some lanes have yet to reach: each lane's component and weight, and the strips.
     waiting: std::collections::BTreeMap<usize, (Vec<(usize, Weight)>, Strips)>,
-    /// The stripe the pace was lost at.
     lost_at: usize,
 }
 
-/// What strips add to a paced pass.
 #[derive(Default, Clone, Copy)]
 struct Weight {
     area: f64,
-    /// Bytes of the strips coded ahead, at the rate of their coded blocks.
     coded: f64,
-    /// Census bytes of the strips too dense to code ahead.
     counted: f64,
-    /// Bytes and census bytes of the blocks coded ahead.
     fit: (f64, f64),
 }
 
@@ -2710,13 +2441,10 @@ impl Pace {
         }
     }
 
-    /// The block of cell `k`, when it was coded for the pace.
     fn take(&self, k: usize) -> Option<Block> {
         lock(&self.coded).remove(&k).map(|(_, b)| b)
     }
 
-    /// Drops the blocks coded for stripes past the one the pace was lost at: lanes reach those
-    /// before or after the loss as the threads run, and the blocks coded must not depend on it.
     fn forget(&self, run: &Paced) {
         lock(&self.coded).retain(|_, (i, _)| *i <= run.lost_at);
     }
@@ -2725,7 +2453,6 @@ impl Pace {
         self.lost.load(Relaxed)
     }
 
-    /// Weight of one component's strips of a stripe.
     fn weight(
         strips: &[(usize, Arc<BandData>)],
         weigh: impl Fn(usize, &BandData) -> Weight + Sync,
@@ -2743,8 +2470,6 @@ impl Pace {
         })
     }
 
-    /// Takes in a stripe's weights, a component each and in component order; true while the
-    /// pace holds.
     fn judge(&self, run: &mut Paced, weights: impl Iterator<Item = Weight>) -> bool {
         for w in weights {
             run.sum += w;
@@ -2754,7 +2479,6 @@ impl Pace {
         held
     }
 
-    /// Judges the strips of a whole stripe, in component order.
     fn stripe(&self, strips: &Strips, weigh: impl Fn(usize, &BandData) -> Weight + Sync) -> bool {
         if self.lost() {
             return false;
@@ -2763,8 +2487,6 @@ impl Pace {
         self.judge(&mut lock(&self.run), lanes.map(|s| Pace::weight(s, &weigh)))
     }
 
-    /// Takes in the strips of lane `c` for stripe `i`. A stripe goes on, judged, when the last
-    /// of the `lanes` brings its strips; when the pace is lost everything waiting goes on too.
     fn gather(
         &self,
         (c, i): (usize, usize),
@@ -2800,20 +2522,14 @@ impl Pace {
     }
 }
 
-/// Takes a job's blocks off the in-flight count when the job ends, and marks the tile broken
-/// when it ends by panicking.
-/// LANE_BUFFERS stripes of input may be read ahead of the slowest component lane.
 const LANE_BUFFERS: usize = 3;
 
-/// One component's transform, fed stripes in order by whichever thread claims it.
 struct Lane {
     chain: Mutex<Chain>,
     queue: Mutex<std::collections::VecDeque<(usize, Arc<Held>)>>,
-    /// Held by the thread lifting the lane's stripes, so that they go through in order.
     claim: AtomicBool,
 }
 
-/// What a lane's draining task needs: the lanes, where its strips go, and the stripe layout.
 struct LaneRun<'a, R, F> {
     lanes: &'a [Lane],
     recorded: &'a Mutex<Vec<Strips>>,
@@ -2829,13 +2545,10 @@ struct LaneRun<'a, R, F> {
     siz: &'a Siz,
     rect: Rect,
     ready: bool,
-    /// Whether rows come from a reader rather than from the image in memory.
     fed: bool,
 }
 
 impl<'a, R: Send, F: Fn(&[usize], Vec<Job>) -> Vec<R> + Sync> LaneRun<'a, R, F> {
-    /// Lifts the stripes queued on lane `c` in order until the queue is empty, unless another
-    /// thread holds the lane; true when it lifted any.
     fn drain(&'a self, s: &rayon::ScopeFifo<'a>, c: usize) -> bool {
         let lane = &self.lanes[c];
         let mut lifted = false;
@@ -2856,7 +2569,6 @@ impl<'a, R: Send, F: Fn(&[usize], Vec<Job>) -> Vec<R> + Sync> LaneRun<'a, R, F> 
         }
     }
 
-    /// Lifts stripe `i` of lane `c` and hands its strips to the coder.
     fn lift(&'a self, s: &rayon::ScopeFifo<'a>, c: usize, i: usize, cur: Arc<Held>) {
         let spans = (self.span)(i);
         let mut out = Vec::new();
@@ -2905,7 +2617,6 @@ impl<'a, R: Send, F: Fn(&[usize], Vec<Job>) -> Vec<R> + Sync> LaneRun<'a, R, F> 
     }
 }
 
-/// Hands finished band strips of one tile to the block coder.
 struct Dispatch<'a, R, F> {
     blocks: &'a Slots<R>,
     f: &'a F,
@@ -2916,21 +2627,14 @@ struct Dispatch<'a, R, F> {
     peaks: &'a [Vec<AtomicU64>],
     cells: &'a [Cell],
     specs: &'a [Vec<Vec<Spec>>],
-    /// The lanes whose stripes a block job lifts before its blocks, when components lift on
-    /// lanes: queued behind block jobs they would leave the coders without blocks.
     lanes: std::sync::OnceLock<&'a LaneRun<'a, R, F>>,
     gate: Option<&'a Gate>,
-    /// The picture's stripe number of the tile's first stripe.
     first: usize,
     #[cfg_attr(not(test), allow(dead_code))]
     image: &'a Image,
 }
 
 impl<'a, R: Send, F: Fn(&[usize], Vec<Job>) -> Vec<R> + Sync> Dispatch<'a, R, F> {
-    /// Spawns the coding of every block of strip `b` of component `c`, four at a time, first
-    /// in first out: strips higher up are coded first even on one thread, so that their
-    /// blocks are done and their memory let go as the picture goes down. With `via`, the jobs
-    /// go to the thread behind it to be spawned.
     fn send(
         &'a self,
         scope: &rayon::ScopeFifo<'a>,
@@ -3022,12 +2726,9 @@ impl<'a, R: Send, F: Fn(&[usize], Vec<Job>) -> Vec<R> + Sync> Dispatch<'a, R, F>
     }
 }
 
-/// A block coding job to spawn in the scope of a stripe loop.
 type Spawn<'a> = Box<dyn FnOnce(&rayon::ScopeFifo<'a>) + Send + 'a>;
 
 impl<R, F> Dispatch<'_, R, F> {
-    /// Codes one block in `PACED` of strip `b` of component `c` for `pace`, and gives the
-    /// bytes the strip comes to at their rate with its area.
     fn weigh(&self, pace: &Pace, (c, i): (usize, usize), b: &BandData) -> Weight {
         let g = &self.grids[c][b.index];
         let j = ((b.rect.y0 >> g.cbh) - g.j0) as usize;
@@ -3218,16 +2919,11 @@ struct Job<'a> {
     first: u32,
     stop: Option<f64>,
     limit: u32,
-    /// Set by a paced first pass: the block is coded in full at once.
     whole: bool,
-    /// Quantised by trellis (T.801 Annex D) rather than by scalar steps.
     trellis: bool,
-    /// Where the block stands for a running byte target.
     mark: Option<Mark>,
 }
 
-/// A block's stripe and cell for a running byte target, and the slope and census scale its
-/// stripe is given.
 #[derive(Clone, Copy)]
 struct Mark {
     stripe: usize,
@@ -3236,7 +2932,6 @@ struct Mark {
     scale: census::Scale,
 }
 
-/// Distortion weight factor of a block from the activity of its coefficients.
 fn masking_weight(band: &BandData, rect: Rect, delta: f64, m: Masking) -> f64 {
     if band.orientation == Orientation::Ll {
         return 1.0;
@@ -3265,7 +2960,6 @@ fn masking_weight(band: &BandData, rect: Rect, delta: f64, m: Masking) -> f64 {
     (1.0 + a / m.threshold).powf(-m.strength)
 }
 
-/// Distortion weight factor of a block from the share of its samples inside the region.
 fn region_weight(band: &BandData, rect: Rect, w: f64) -> f64 {
     let Some(m) = band.mask.as_deref().filter(|_| w != 1.0) else {
         return 1.0;
@@ -3445,12 +3139,10 @@ fn code_block(job: &Job) -> Block {
     block(job, coded)
 }
 
-/// Applies `f` to each cell of a batch.
 fn each<R>(f: impl Fn(usize, Job) -> R + Sync) -> impl Fn(&[usize], Vec<Job>) -> Vec<R> + Sync {
     move |ks, jobs| ks.iter().zip(jobs).map(|(&k, j)| f(k, j)).collect()
 }
 
-/// Codes a batch of jobs, classic ones through the interleaved MQ coder.
 fn code_batch(jobs: &[Job]) -> Vec<Block> {
     if jobs
         .iter()
@@ -3530,17 +3222,12 @@ fn block(job: &Job, mut coded: CodedBlock) -> Block {
 }
 
 const MARGIN: f64 = 2.0;
-/// How far below a slope sampled from some of the blocks the rest are coded: the slope the
-/// target settles at is often that much lower, and blocks cut short are coded again.
 const SPARE: f64 = 1.25;
 
 fn area(j: &Job) -> f64 {
     j.rect.width() as f64 * j.rect.height() as f64
 }
 
-/// Codes every block. With `sets`, HT blocks pick that many sets each from their own
-/// forecast; with a byte target on the last layer they are coded in five fixed batches, each
-/// guided by what the earlier batches project for the target.
 fn code(jobs: &mut [Job], layers: &[Layer]) -> Vec<Block> {
     let last = *layers.last().expect("validated");
     let open = layers
@@ -3559,7 +3246,6 @@ fn code(jobs: &mut [Job], layers: &[Layer]) -> Vec<Block> {
     }
 }
 
-/// Census hulls as `(passes, slope, bytes since the previous point)`.
 fn census_hulls(
     census: &[Vec<census::Pass>],
     weights: &[f64],
@@ -3591,8 +3277,6 @@ fn census_cut(hull: &[(u32, f64, f64)], lambda: f64) -> u32 {
         .map_or(0, |h| h.0)
 }
 
-/// The slope at which the blocks coded so far pass `target` bytes, each standing for the area
-/// of its group left uncoded. A block comes as its group, its area and itself once coded.
 fn sampled_slope<'a>(
     blocks: impl Iterator<Item = (u64, f64, Option<&'a Block>)> + Clone,
     target: f64,
@@ -3611,10 +3295,6 @@ fn sampled_slope<'a>(
     slope_for(steps.flatten(), target)
 }
 
-/// Classic blocks coded until their slope falls `SPARE` below the one that meets `target`.
-/// The first block of every band and one in sixteen of the rest are coded whole first, and
-/// the slope is the one their bytes pass the target at, pro rata. Blocks whose coded passes
-/// all lie above the exact final slope are coded again.
 fn code_classic(jobs: &mut [Job], target: f64) -> Vec<Block> {
     let group = |j: &Job| std::ptr::from_ref(j.band) as u64;
     let mut seen = std::collections::HashSet::new();
@@ -3674,12 +3354,10 @@ fn code_classic(jobs: &mut [Job], target: f64) -> Vec<Block> {
     blocks
 }
 
-/// Whether a block stopped early with every coded pass above slope `lambda`.
 fn short(b: &Block, lambda: f64) -> bool {
     b.coded.truncated() && b.hull.last().is_some_and(|h| h.1 >= lambda)
 }
 
-/// The hull of a block as `(slope, bytes since the previous point)`.
 fn hull_steps(b: &Block) -> impl Iterator<Item = (f64, f64)> + '_ {
     let mut from = 0;
     b.hull.iter().map(move |&(p, slope)| {
@@ -3689,12 +3367,10 @@ fn hull_steps(b: &Block) -> impl Iterator<Item = (f64, f64)> + '_ {
     })
 }
 
-/// Lowest hull slope whose passes, taken in slope order, exceed `bytes` of block data.
 fn slope_at(blocks: &[Block], bytes: f64) -> f64 {
     slope_for(blocks.iter().flat_map(hull_steps), bytes)
 }
 
-/// Lowest slope of `(slope, bytes)` steps, taken in slope order, past `bytes` in total.
 fn slope_for(steps: impl Iterator<Item = (f64, f64)>, bytes: f64) -> f64 {
     let mut steps: Vec<(f64, f64)> = steps.collect();
     steps.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -3708,7 +3384,6 @@ fn slope_for(steps: impl Iterator<Item = (f64, f64)>, bytes: f64) -> f64 {
     0.0
 }
 
-/// Bytes of the first `k` passes, counted from the start of their HT set.
 fn pass_rate(cb: &CodedBlock, k: usize, ht: bool) -> u32 {
     let Some(i) = k.checked_sub(1) else {
         return 0;
@@ -3732,17 +3407,9 @@ pub(crate) fn hull(cb: &CodedBlock, weight: f64, ht: bool) -> Vec<(u32, f64)> {
 }
 
 const BINS: usize = 1600;
-/// Blocks below which a byte-targeted HT save codes every set instead of stopping early.
 const FEW_BLOCKS: usize = 256;
-/// How far below the running slope a one-pass classic save codes its blocks: the slope its
-/// target settles at lies below the running one where later rows are plainer.
 const REACH: f64 = 2.0;
-/// The share of a picture's area whose blocks a one-pass save cut too short that has them coded
-/// again.
 const SHORT: f64 = 1.0 / 20.0;
-/// Rows a block's running slope trails its own: it is the slope of the blocks of every stripe
-/// at least this far above, all of them coded by then, so it never depends on which thread
-/// finished first. Further back the coders wait less for it.
 const TRAIL: usize = 256 / STRIPE;
 
 fn bin(slope: f64) -> usize {
@@ -3753,8 +3420,6 @@ fn bin(slope: f64) -> usize {
     }
 }
 
-/// Coded bytes binned by hull slope, the area they came from, and the highest bin `at` whose
-/// bytes and those above it, `above`, pass the budget of that area.
 struct Seen {
     bins: Vec<f64>,
     area: f64,
@@ -3762,53 +3427,33 @@ struct Seen {
     above: f64,
 }
 
-/// Coded bytes binned by hull slope over the area seen so far, for a running estimate of the
-/// slope a byte target settles at: the slope where those bytes exceed the target pro rata.
-/// Blocks are taken in by stripe and a stripe counts once every stripe above it is coded, so
-/// the slope each stripe is given is the same at any thread count. Bytes and areas are whole
-/// numbers, so their sums do not depend on the order blocks finish in.
 struct Gate {
-    /// Bytes per sample the slope is set to spend.
     budget: f64,
-    /// Stripes the slope trails by.
     trail: usize,
     lambda: AtomicU64,
     has_bands: AtomicBool,
     seen: Mutex<Seen>,
-    /// Bytes per census bit of the stripes taken in, for cuts made before coding.
     fit: Mutex<census::Fit>,
     stripes: Mutex<Stripes>,
-    /// For a picture written in bands: what the bands left over, once written.
     bands: Mutex<Option<Bands>>,
 }
 
 #[derive(Default)]
 struct Stripes {
     list: Vec<Stripe>,
-    /// Stripes taken in, in order, with the slope and census scale after each.
     taken: Vec<(f64, census::Scale)>,
-    /// The slope and scale stripes are given where a written band changed the budget.
     given: Vec<Option<(f64, census::Scale)>>,
 }
 
-/// Bands of a picture written as it is coded. A band is written once it and the bands after it
-/// in its window are coded, and sets the budget for what is left. A stripe takes the budget of
-/// the last band whose window lies wholly in the stripes it trails, so which bands count does
-/// not depend on threads.
 struct Bands {
     window: usize,
-    /// By cell, its band.
     of: Vec<u32>,
-    /// By band: blocks, blocks handed out, and the last stripe one was handed out in.
     total: Vec<usize>,
     out: Vec<usize>,
     last: Vec<usize>,
-    /// Bytes a sample left after each band written, in order.
     budgets: Vec<f64>,
 }
 
-/// One stripe's blocks before they count: their bytes by slope bin, area and census fits (by
-/// cell, to be summed in one order), the blocks still to come, and the senders yet to finish.
 #[derive(Default)]
 struct Stripe {
     adds: Vec<(usize, f64)>,
@@ -3838,7 +3483,6 @@ impl Gate {
         }
     }
 
-    /// Cells `ks` are handed out in stripe `e`.
     fn handed_many(&self, ks: &[usize], e: usize) {
         if !self.has_bands.load(Relaxed) {
             return;
@@ -3852,8 +3496,6 @@ impl Gate {
         }
     }
 
-    /// The budget for stripes trailing stripe `need`: that of the last band written whose
-    /// window was handed out by then, once it is written; `None` unless written in bands.
     fn band_budget(&self, need: usize, help: &impl Fn() -> bool) -> Option<f64> {
         if !self.has_bands.load(Relaxed) {
             return None;
@@ -3898,12 +3540,10 @@ impl Gate {
         &mut list[e]
     }
 
-    /// Stripe `e` brings `n` blocks more.
     fn expect(&self, e: usize, n: usize) {
         Self::stripe(&mut lock(&self.stripes).list, e).left += n;
     }
 
-    /// One of the `senders` of stripe `e` has handed on all its blocks.
     fn sent(&self, e: usize, senders: usize) {
         let mut s = lock(&self.stripes);
         let st = Self::stripe(&mut s.list, e);
@@ -3911,9 +3551,6 @@ impl Gate {
         st.senders = senders;
     }
 
-    /// Waits, running other work (`help` first), until the stripes that stripe `e` trails are
-    /// coded. Only the thread that hands out the stripes waits, before it hands out `e`: a
-    /// thread that waits while lifting a stripe could hold up the stripes it waits for.
     fn prepare(&self, e: usize, help: impl Fn() -> bool) {
         let Some(need) = e.checked_sub(self.trail) else {
             return;
@@ -3945,7 +3582,6 @@ impl Gate {
         }
     }
 
-    /// Gives stripe `e` the slope after the stripes up to `need` that are coded.
     fn give(&self, e: usize, need: usize) {
         let _ = self.take(need);
         let mut s = lock(&self.stripes);
@@ -3959,8 +3595,6 @@ impl Gate {
         s.given[e] = Some(got);
     }
 
-    /// The slope and census scale for the blocks of stripe `e`, which [`Gate::prepare`] made
-    /// ready.
     fn slope(&self, e: usize) -> (f64, census::Scale) {
         if let Some(&Some(g)) = lock(&self.stripes).given.get(e) {
             return g;
@@ -3971,7 +3605,6 @@ impl Gate {
         }
     }
 
-    /// Takes in the coded stripes in order through `need`, if they are all coded.
     fn take(&self, need: usize) -> Option<(f64, census::Scale)> {
         let mut s = lock(&self.stripes);
         while s.taken.len() <= need {
@@ -3994,13 +3627,11 @@ impl Gate {
         Some(s.taken[need])
     }
 
-    /// Takes in every stripe; true when all were coded.
     fn finish(&self) -> bool {
         let n = lock(&self.stripes).list.len();
         n == 0 || self.take(n - 1).is_some()
     }
 
-    /// Adds bytes by bin and area to what counts, and sets the slope they give.
     fn count(&self, adds: &[(usize, f64)], area: f64) -> f64 {
         let mut g = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let s = &mut *g;
@@ -4015,7 +3646,6 @@ impl Gate {
         self.settle(self.budget)
     }
 
-    /// The slope at which what counts spends `budget` bytes a sample.
     fn settle(&self, budget: f64) -> f64 {
         let mut g = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let s = &mut *g;
@@ -4038,23 +3668,19 @@ impl Gate {
         lambda
     }
 
-    /// The pass a block's census predicts its hull leaves at `lambda`, by `scale`.
     fn cut(census: &[census::Pass], weight: f64, lambda: f64, scale: &census::Scale) -> u32 {
         let hull = census_hulls(&[census.to_vec()], &[weight], scale);
         census_cut(&hull[0], lambda)
     }
 
-    /// The census scale fitted to every stripe taken in.
     fn scale(&self) -> census::Scale {
         lock(&self.fit).scale(&census::Scale::PRIOR)
     }
 
-    /// The slope after every stripe was taken in.
     fn lambda(&self) -> f64 {
         f64::from_bits(self.lambda.load(Relaxed))
     }
 
-    /// Notes a batch of coded blocks for a single lock acquisition on `self.stripes`.
     fn note_batch(&self, entries: &[(Mark, &Block, f64, Option<&[census::Pass]>)]) {
         let Some((first, ..)) = entries.first() else {
             return;
@@ -4120,8 +3746,6 @@ impl Gate {
     }
 }
 
-/// Classic blocks coded side by side, each to the pass its census puts at its stripe's running
-/// slope over `reach`, then taken in by `gate`.
 fn code_gated(gate: &Gate, mut jobs: Vec<Job>, reach: f64) -> Vec<Block> {
     let census: Vec<Option<Vec<census::Pass>>> = jobs
         .iter_mut()
@@ -4164,7 +3788,6 @@ fn code_gated(gate: &Gate, mut jobs: Vec<Job>, reach: f64) -> Vec<Block> {
     blocks
 }
 
-/// Pass counts and slopes of the upper convex hull of cumulative `(rate, distortion)` points.
 fn hull_of(points: &[(f64, f64)], weight: f64) -> Vec<(u32, f64)> {
     let mut st: Vec<(u32, f64, f64)> = vec![(0, 0.0, 0.0)];
     for (k, &(r, d)) in points.iter().enumerate() {
@@ -4539,11 +4162,8 @@ fn band_maximum(samples: &Samples, background: Option<&[u8]>) -> f64 {
     }
 }
 
-/// Precincts by tile, component, resolution and precinct, each with its bands' blocks across
-/// and down.
 type Layout = Vec<Vec<Vec<Vec<Vec<(usize, usize)>>>>>;
 
-/// The tiles of a plan, their precincts' blocks taken in order from `blocks`.
 #[allow(clippy::too_many_arguments)]
 fn assemble(
     geo: Vec<TileGeo>,
@@ -4599,8 +4219,6 @@ fn assemble(
     tiles
 }
 
-/// The code-blocks of `band` that precinct rectangle `pr` of it holds, as block columns
-/// `x0..x1` and rows `y0..y1` of the band's block grid.
 fn block_span(band: &geom::Band, pr: Rect) -> (i64, i64, i64, i64) {
     let (ax, ay) = (band.ax as i64, band.ay as i64);
     (
@@ -5264,7 +4882,6 @@ impl Plan {
             .any(|c| c.coding.block_style.ht())
     }
 
-    /// The blocks of the plan.
     fn blocks_mut(&mut self) -> impl Iterator<Item = &mut Block> {
         self.tiles.iter_mut().flat_map(move |t| {
             t.components.iter_mut().flat_map(move |c| {
@@ -5276,8 +4893,6 @@ impl Plan {
         })
     }
 
-    /// Rate control within the resolution caps: blocks a cap holds back keep only the passes
-    /// that fit, and the bytes freed go to the other blocks.
     fn settle(&mut self, opts: &Options, image: &Image) -> Result<()> {
         let scopes: Vec<(Option<u32>, Option<usize>, &[u64])> =
             std::iter::once((None, None, opts.resolution_caps.as_slice()))
@@ -5301,9 +4916,6 @@ impl Plan {
         Ok(())
     }
 
-    /// Cuts the blocks of resolutions 0 to `r` at the steepest common slope that keeps their
-    /// bytes within `caps[r]`, and drops the passes beyond from their hulls; true when a cap
-    /// held.
     fn cap_resolutions(
         &mut self,
         caps: &[u64],
@@ -5633,11 +5245,6 @@ impl Plan {
 }
 
 impl Plan {
-    /// The first of `slopes` from `first` on whose cut makes layer `l` of `layers` larger than
-    /// `target`, or one whose cut is no smaller than `floor` and no larger than `target`.
-    /// Exact sizes write every packet header; block bytes alone are cheap, so a search on them
-    /// with the headers' share taken from one exact size puts the answer within a few slopes,
-    /// and the exact search widens from there.
     fn cut_slope(
         &mut self,
         opts: &Options,
@@ -5835,7 +5442,6 @@ fn plan(image: &Image, rows: Option<&Rows>, opts: &Options) -> Result<(Plan, Opt
 }
 
 impl Plan {
-    /// Cuts the coded blocks into the layers of `o`, within its caps.
     fn layer(&mut self, o: &Options, image: &Image) -> Result<()> {
         if o.layers.len() > 1 && self.ht_used() {
             let last = Options {
@@ -5869,17 +5475,12 @@ impl Plan {
     }
 }
 
-/// Encodes integer rows pulled from `src` to a raw codestream, holding only a few rows at a
-/// time, and the whole image for PSNR targets, regions of interest, Part 2 extensions, depth
-/// reduction, per-tile overrides, several tile columns, or byte targets on a source that cannot
-/// rewind.
 pub fn encode_rows(src: &mut (dyn RowSource + Send), opts: &Options) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     rows_to(src, opts, None, Out::Whole(&mut out))?;
     Ok(out)
 }
 
-/// Where a codestream goes: memory that takes it whole, or a writer that takes it in pieces.
 enum Out<'a> {
     Whole(&'a mut Vec<u8>),
     Pieces(&'a mut (dyn std::io::Write + Send)),
@@ -5894,8 +5495,6 @@ impl Out<'_> {
     }
 }
 
-/// Encodes like [`encode_rows`] and writes the codestream to `out`, inside a JP2 file described
-/// by `jp2` when given, without keeping a copy of it unless a profile in `rsiz` must be checked.
 pub fn encode_rows_to(
     src: &mut (dyn RowSource + Send),
     opts: &Options,
@@ -5978,11 +5577,8 @@ fn finish(
     Ok(())
 }
 
-/// Samples below which a save runs on one thread: starting more costs about what they save,
-/// and much more on a machine busy with other work. The bytes are the same either way.
 const ONE_THREAD: u64 = 1 << 15;
 
-/// The threads a save of `image` runs on.
 fn threads_for(opts: &Options, image: &Image) -> Option<usize> {
     let samples: u64 = image
         .components
@@ -6002,19 +5598,16 @@ pub(crate) fn encode_unchecked(image: &Image, opts: &Options) -> Result<Vec<u8>>
     })
 }
 
-/// Encodes `image` to a raw codestream and checks it against the profile in `rsiz`.
 pub fn encode(image: &Image, opts: &Options) -> Result<Vec<u8>> {
     let out = encode_unchecked(image, opts)?;
     crate::profile::guard(&out, opts.rsiz)?;
     Ok(out)
 }
 
-/// Encodes `image` and wraps the codestream in a JP2 file.
 pub fn encode_jp2(image: &Image, opts: &Options) -> Result<Vec<u8>> {
     wrap_jp2(image, &encode(image, opts)?, opts)
 }
 
-/// Wraps an existing codestream in a JP2 file described by `image` and `opts`.
 pub fn wrap_jp2(image: &Image, codestream: &[u8], opts: &Options) -> Result<Vec<u8>> {
     let s = crate::Codestream::parse(codestream)?.siz;
     Ok(write::jp2(
@@ -6070,7 +5663,6 @@ mod tests {
         assert!(close(qfactor_fade(50.0).1, 0.04));
     }
 
-    /// WebAssembly has no threads to start; `scripts/test-wasm.sh` runs this there.
     #[test]
     fn one_thread_saves_without_starting_another() {
         use crate::api::{EncodeSettings, Output, View, encode_image, image_from_samples};

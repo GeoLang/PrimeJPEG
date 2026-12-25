@@ -1,5 +1,3 @@
-//! Codestream markers and main/tile header parameters.
-
 pub mod markers;
 pub mod params;
 pub mod part2;
@@ -16,99 +14,55 @@ use crate::reader::Reader;
 pub use params::*;
 pub use part2::Part2;
 
-/// A marker segment kept unparsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawSegment {
-    /// Marker code.
     pub marker: u16,
-    /// Offset of the marker.
     pub offset: usize,
-    /// Range of the segment body, after the length field.
     pub body: Range<usize>,
 }
 
-/// Coding parameters of the main header or one tile-part header.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HeaderParams {
-    /// COD.
     pub cod: Option<Cod>,
-    /// COC by component.
     pub coc: BTreeMap<u16, Coc>,
-    /// QCD.
     pub qcd: Option<Quantization>,
-    /// QCC by component.
     pub qcc: BTreeMap<u16, Qcc>,
-    /// RGN by component.
     pub rgn: BTreeMap<u16, Rgn>,
-    /// POC entries.
     pub poc: Vec<PocEntry>,
-    /// COM segments.
     pub comments: Vec<Comment>,
-    /// Part 2 segments.
     pub part2: Part2,
-    /// Segments not interpreted.
     pub other: Vec<RawSegment>,
 }
 
-/// One tile-part.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TilePart {
-    /// Tile index (Isot).
     pub tile: u16,
-    /// Tile-part index (TPsot).
     pub part: u8,
-    /// Number of tile-parts of the tile (TNsot); 0 when not given.
     pub parts: u8,
-    /// Offset of the SOT marker.
     pub offset: usize,
-    /// Tile-part header parameters.
     pub header: HeaderParams,
-    /// PPT segments: index (Zppt) and range of packed headers.
     pub ppt: Vec<(u8, Range<usize>)>,
-    /// PLT segments: index (Zplt) and range of packet lengths.
     pub plt: Vec<(u8, Range<usize>)>,
-    /// Range of the tile-part body after SOD.
     pub data: Range<usize>,
 }
 
-/// A parsed codestream: headers and tile-part positions, no entropy decoding.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Codestream {
-    /// SIZ.
     pub siz: Siz,
-    /// CAP, when present.
     pub cap: Option<Capabilities>,
-    /// Main header parameters.
     pub main: HeaderParams,
-    /// TLM segments: index (Ztlm) and entries.
     pub tlm: Vec<(u8, Vec<TlmEntry>)>,
-    /// PLM segments: index (Zplm) and range of packet lengths.
     pub plm: Vec<(u8, Range<usize>)>,
-    /// PPM segments: index (Zppm) and range of packed headers.
     pub ppm: Vec<(u8, Range<usize>)>,
-    /// Component registration offsets (CRG).
     pub crg: Vec<(u16, u16)>,
-    /// Tile-parts in codestream order.
     pub tile_parts: Vec<TilePart>,
-    /// An EOC marker ends the codestream.
     pub has_eoc: bool,
-    /// Length of the parsed input.
     pub length: usize,
-    /// Damage is an error rather than skipped.
     pub strict: bool,
-    /// Irreversible (9/7) synthesis in 64-bit rather than 32-bit floating point.
     pub exact: bool,
-    /// Irreversible synthesis in floating point throughout, where the last level of
-    /// shallow samples would else be in 16-bit fixed point.
     pub precise: bool,
-    /// Detail not worth decoding: the error, in levels of an 8-bit picture and in the root
-    /// mean square, that the bit-planes left undecoded in a subband may add to a sample.
-    /// Zero decodes everything.
     pub tolerance: f32,
-    /// Signed samples render with zero as black and the largest value as white, rather than
-    /// zero as mid grey; meant for RGB and grey.
     pub true_zero: bool,
-    /// Damaged tile-parts skipped while parsing.
     pub warnings: Vec<Error>,
     pub(crate) main_header_end: usize,
     by_tile: Vec<Vec<u32>>,
@@ -348,12 +302,10 @@ impl<'d> HeaderReads<'d> {
 }
 
 impl Codestream {
-    /// Parses the main header and locates every tile-part, skipping damaged ones into `warnings`.
     pub fn parse(data: &[u8]) -> Result<Codestream> {
         Self::parse_with(data, false)
     }
 
-    /// Parses a codestream, failing on the first damaged tile-part.
     pub fn parse_strict(data: &[u8]) -> Result<Codestream> {
         Self::parse_with(data, true)
     }
@@ -698,7 +650,6 @@ impl Codestream {
         self.indexed = self.tile_parts.len();
     }
 
-    /// Positions in `tile_parts` of the tile-parts of `tile`, in codestream order.
     pub fn part_indices(&self, tile: u32) -> Vec<usize> {
         if self.indexed != self.tile_parts.len() {
             return (0..self.tile_parts.len())
@@ -710,7 +661,6 @@ impl Codestream {
             .map_or_else(Vec::new, |v| v.iter().map(|&i| i as usize).collect())
     }
 
-    /// The tile-parts of `tile`, in codestream order.
     pub fn parts(&self, tile: u32) -> impl Iterator<Item = &TilePart> + '_ {
         self.part_indices(tile)
             .into_iter()
@@ -846,7 +796,6 @@ impl Codestream {
         Ok(tp)
     }
 
-    /// Coding parameters of `component` in `tile` (or the main header for `None`) after COD/COC precedence.
     pub fn coding_for(&self, tile: Option<u16>, component: u16) -> &ComponentCoding {
         let headers: Vec<_> = tile
             .into_iter()
@@ -874,7 +823,6 @@ impl Codestream {
             .coding
     }
 
-    /// Number of distinct tiles with at least one tile-part.
     pub fn tiles_seen(&self) -> usize {
         let mut seen: Vec<u16> = self.tile_parts.iter().map(|p| p.tile).collect();
         seen.sort_unstable();

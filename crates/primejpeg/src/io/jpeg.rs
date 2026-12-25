@@ -1,5 +1,3 @@
-//! Baseline and progressive JPEG reader.
-
 use super::{Metadata, Raster, Samples};
 use crate::decode::{Component, Image};
 use crate::error::{Error, Result};
@@ -9,7 +7,6 @@ use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
-/// Decodes a JPEG file.
 pub fn read(data: &[u8]) -> Result<Raster> {
     let bad = |e: zune_jpeg::errors::DecodeErrors| Error::invalid("JPEG", format!("{e:?}"));
     let mut d = JpegDecoder::new(ZCursor::new(data));
@@ -46,7 +43,6 @@ pub fn read(data: &[u8]) -> Result<Raster> {
     Ok(r)
 }
 
-/// The IPTC record among the image resource blocks of an APP13 segment.
 fn iptc(mut b: &[u8]) -> Option<Vec<u8>> {
     while b.len() >= 12 && b.starts_with(b"8BIM") {
         let id = u16::from_be_bytes([b[4], b[5]]);
@@ -62,8 +58,6 @@ fn iptc(mut b: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
-/// What the file's APP segments carry: resolution, EXIF, XMP, IPTC and the ICC profile, which may
-/// be split over several.
 fn meta(data: &[u8]) -> Metadata {
     let mut m = Metadata::default();
     let mut icc: Vec<(u8, &[u8])> = Vec::new();

@@ -1,5 +1,3 @@
-//! Region decoding: code-blocks and resolutions that a reference-grid area depends on.
-
 use super::dwt::Kernel;
 use super::geom::{Band, Rect, Resolution, Synth, ceil_shift, split_dirs, split_rect};
 use super::image::atk_kernel;
@@ -24,7 +22,6 @@ pub(crate) fn reach(kernel: &Kernel) -> u32 {
     }
 }
 
-/// Samples an artificial edge disturbs in one synthesis level of the tile's `transform`.
 pub fn margin(cs: &Codestream, tile: u32, transform: u8) -> Result<u32> {
     atk_kernel(cs, tile, transform).map(|k| reach(&k))
 }
@@ -62,7 +59,6 @@ fn window(node: &Synth, need: Rect, margin: u32, bands: &mut [Band], lower: &mut
     }
 }
 
-/// Narrows `res` so that synthesis reproduces `need` in its last resolution exactly.
 pub fn narrow(res: &[Resolution], need: Rect, margin: u32) -> Vec<Resolution> {
     // A window over the whole of the last resolution narrows nothing.
     match res.last().is_some_and(|r| r.rect == need) {
@@ -92,8 +88,6 @@ fn narrowed(res: &[Resolution], need: Rect, margin: u32) -> Vec<Resolution> {
     out
 }
 
-/// The samples of a tile-component inside the reference-grid `area` at resolution `keep - 1`,
-/// with resolutions `0..keep` narrowed to reconstruct them; `None` when there are none.
 pub fn plan(
     res: &[Resolution],
     keep: usize,
@@ -105,7 +99,6 @@ pub fn plan(
     (!need.is_empty()).then(|| (need, narrow(&res[..keep], need, margin)))
 }
 
-/// The samples of resolution `top` inside the reference-grid `area`.
 pub fn need(top: &Resolution, (dx, dy): (u32, u32), area: Rect) -> Rect {
     Rect {
         x0: ceil_shift(area.x0.div_ceil(dx), top.hshift),
@@ -116,7 +109,6 @@ pub fn need(top: &Resolution, (dx, dy): (u32, u32), area: Rect) -> Rect {
     .intersect(&top.rect)
 }
 
-/// Whether precinct `p` of `full` holds code-blocks that its narrowed form `cut` reads.
 pub fn precinct_needed(full: &Resolution, cut: &Resolution, p: u32) -> bool {
     full.bands
         .iter()

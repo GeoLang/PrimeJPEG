@@ -1,5 +1,3 @@
-//! File bytes without a whole-file copy where the platform allows it.
-
 use std::fs::File;
 use std::io::Read;
 use std::ops::{Deref, Range};
@@ -10,9 +8,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(not(target_family = "wasm"))]
 use std::sync::{Arc, RwLock};
 
-/// File contents, memory-mapped where the platform allows and read otherwise; only the pages
-/// a decode touches are loaded, and a decode lets go of them again as it gets through them.
-/// The file must not be truncated while the source is alive.
 #[derive(Debug)]
 pub struct Source {
     repr: Repr,
@@ -26,40 +21,31 @@ enum Repr {
     Mapped(Arc<Map>),
 }
 
-/// Bytes of a mapped file that are counted, and dropped from memory, together: whole pages
-/// of any size in use. Dropping them stops every thread of the process for a moment, so they
-/// are large enough for that to happen only a few times in a file of a few megabytes.
 const CHUNK: usize = 1 << 20;
 
 #[cfg(not(target_family = "wasm"))]
 #[derive(Debug)]
 struct Map {
     map: memmap2::Mmap,
-    /// The file mapped, for mapping parts of it afresh.
     #[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
     file: File,
-    /// Reads still to come of each chunk, as [`retain`] counts them.
     held: Box<[AtomicU32]>,
 }
 
-/// The mapped sources alive, for a decode that has only a slice of one to find it by.
 #[cfg(not(target_family = "wasm"))]
 static MAPS: RwLock<Vec<Arc<Map>>> = RwLock::new(Vec::new());
 
-/// How many there are, so that decodes of anything else do not look.
 #[cfg(not(target_family = "wasm"))]
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(not(target_family = "wasm"))]
 impl Map {
-    /// Drops chunks `at` from memory; they are read again if touched.
     fn drop_chunks(&self, at: Range<usize>) {
         let from = at.start * CHUNK;
         let len = (at.end * CHUNK).min(self.map.len()).saturating_sub(from);
         self.forget(from, len);
     }
 
-    /// Drops `len` bytes from `from`, a whole number of pages in, from memory.
     fn forget(&self, from: usize, len: usize) {
         if len == 0 {
             return;
@@ -99,8 +85,6 @@ impl Map {
     }
 }
 
-/// Runs `then` on the mapped source `file` lies in, if it does, with the chunks that the
-/// parts `spans` of `file` touch.
 #[cfg(not(target_family = "wasm"))]
 fn chunks(
     file: &[u8],
@@ -258,8 +242,6 @@ impl Fetch {
     }
 }
 
-/// Counts a read to come of each of the parts `spans` of `file`, where `file` lies in a
-/// mapped [`Source`]: [`release`] then drops from memory what no read is left for.
 #[cfg_attr(target_family = "wasm", allow(unused_variables))]
 pub(crate) fn retain(file: &[u8], spans: impl Iterator<Item = Range<usize>>) {
     #[cfg(not(target_family = "wasm"))]
@@ -270,8 +252,6 @@ pub(crate) fn retain(file: &[u8], spans: impl Iterator<Item = Range<usize>>) {
     });
 }
 
-/// Takes back a [`retain`] of each of `spans`, their bytes read. A chunk of the file with no
-/// read left to come is dropped from memory; touching it again reads it again.
 #[cfg_attr(target_family = "wasm", allow(unused_variables))]
 pub(crate) fn release(file: &[u8], spans: impl Iterator<Item = Range<usize>>) {
     #[cfg(not(target_family = "wasm"))]
@@ -293,8 +273,6 @@ pub(crate) fn release(file: &[u8], spans: impl Iterator<Item = Range<usize>>) {
     });
 }
 
-/// Drops from memory the chunks wholly inside the part `span` of `file`, whatever reads of
-/// them are still counted: for bytes that are done with as a whole.
 #[cfg_attr(target_family = "wasm", allow(unused_variables))]
 pub(crate) fn discard(file: &[u8], span: Range<usize>) {
     #[cfg(not(target_family = "wasm"))]
@@ -304,14 +282,12 @@ pub(crate) fn discard(file: &[u8], span: Range<usize>) {
     });
 }
 
-/// Lets go of the bytes of a file behind a reader that moves forward through them.
 #[derive(Default)]
 pub(crate) struct Behind {
     mark: usize,
 }
 
 impl Behind {
-    /// Notes that the reader of `file` has reached `pos` and will not go back.
     pub(crate) fn reach(&mut self, file: &[u8], pos: usize) {
         if pos >= self.mark + 2 * CHUNK {
             discard(file, self.mark..pos);
@@ -329,7 +305,6 @@ impl Source {
         }
     }
 
-    /// Opens `path`.
     pub fn open(path: impl AsRef<Path>) -> std::io::Result<Source> {
         let mut file = File::open(path)?;
         #[cfg(not(target_family = "wasm"))]
@@ -353,13 +328,10 @@ impl Source {
         Ok(Source::new(Repr::Owned(data)))
     }
 
-    /// Starts reading from the beginning again, so later [`Source::consume`] calls drop pages anew.
     pub(crate) fn restart(&self) {
         self.done.store(0, Ordering::Relaxed);
     }
 
-    /// Marks the bytes before `upto` as read for good; mapped pages behind it are dropped from
-    /// memory and read again only if touched.
     pub fn consume(&self, upto: usize) {
         const STEP: usize = 1 << 20;
         let to = upto / STEP * STEP;

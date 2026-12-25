@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
-    <Nullable>enable</Nullable>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <RootNamespace>PrimeJpeg</RootNamespace>
-    <Description>PrimeJPEG for .NET (C#, Visual Basic, F#) over its C library.</Description>
-  </PropertyGroup>
-</Project>

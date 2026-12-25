@@ -1,25 +1,14 @@
-//! Row-at-a-time reading of raster input.
-
 use super::Samples;
 use crate::decode::{Component, Image};
 use crate::error::{Error, Result};
 
-/// Raster input pulled a few rows of one component at a time.
 pub trait RowSource {
-    /// Components with their sizes and depths; `data` is empty.
     fn layout(&self) -> &[Component];
-    /// How sample values are stored.
     fn samples(&self) -> Samples;
-    /// Replaces `out` with the next `rows` rows of component `c`, fewer at its end; returns the
-    /// rows read.
     fn read(&mut self, c: usize, rows: u32, out: &mut Vec<i32>) -> Result<u32>;
-    /// Bytes per sample when [`RowSource::read_interleaved`] hands over the rows of every
-    /// component interleaved as stored, unsigned and big-endian; `None` when it cannot.
     fn interleaved(&self) -> Option<usize> {
         None
     }
-    /// Replaces `out` with the next `rows` rows of every component interleaved, fewer at the
-    /// end; returns the rows read. Only for sources whose [`RowSource::interleaved`] is set.
     fn read_interleaved(&mut self, rows: u32, out: &mut Vec<u8>) -> Result<u32> {
         let _ = (rows, out);
         Err(Error::invalid(
@@ -27,24 +16,17 @@ pub trait RowSource {
             "rows are not stored interleaved",
         ))
     }
-    /// Every row of every component as [`RowSource::read_interleaved`] hands them on, where
-    /// the source holds them in one piece.
     fn interleaved_whole(&self) -> Option<&[u8]> {
         None
     }
-    /// Starts the next read of every component at row 0 again; [`Error::Rewind`] when the
-    /// source cannot.
     fn rewind(&mut self) -> Result<()> {
         Err(Error::Rewind)
     }
 }
 
-/// A [`RowSource`] of components read each from a source of its own, as a picture saved one
-/// file a component is.
 pub struct Planar {
     parts: Vec<Box<dyn RowSource + Send>>,
     layout: Vec<Component>,
-    /// Each part's rows of the last interleaved read.
     held: Vec<Vec<u8>>,
 }
 
@@ -57,7 +39,6 @@ impl std::fmt::Debug for Planar {
 }
 
 impl Planar {
-    /// The components of `parts` in order; each part must hold one component of integers.
     pub fn new(parts: Vec<Box<dyn RowSource + Send>>) -> Result<Planar> {
         if parts
             .iter()
@@ -91,8 +72,6 @@ impl RowSource for Planar {
         self.parts[c].read(0, rows, out)
     }
 
-    /// Where every part hands over its rows as stored, with samples of one size and
-    /// components of one size.
     fn interleaved(&self) -> Option<usize> {
         let b = self.parts.first()?.interleaved()?;
         let c0 = &self.layout[0];
@@ -156,7 +135,6 @@ impl RowSource for Planar {
     }
 }
 
-/// A [`RowSource`] over an image already in memory.
 #[derive(Debug)]
 pub struct Loaded {
     image: Image,
@@ -166,7 +144,6 @@ pub struct Loaded {
 }
 
 impl Loaded {
-    /// Reads `image` whose values are stored as `samples`.
     pub fn new(image: Image, samples: Samples) -> Loaded {
         let layout = image
             .components

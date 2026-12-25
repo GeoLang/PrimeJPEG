@@ -1,6 +1,3 @@
-//! Reversible coding of components of 30 to 32 bits, which the coefficients outgrow 32-bit
-//! integers for.
-
 use primejpeg::Document;
 use primejpeg::api::{Region, View};
 use primejpeg::codestream::BlockStyle;
@@ -19,7 +16,6 @@ impl Rng {
     }
 }
 
-/// The least and greatest sample of `bits` bits.
 fn range(bits: u8, signed: bool) -> (i64, i64) {
     match signed {
         true => (-(1i64 << (bits - 1)), (1i64 << (bits - 1)) - 1),
@@ -27,8 +23,6 @@ fn range(bits: u8, signed: bool) -> (i64, i64) {
     }
 }
 
-/// Noise over the whole range, its extremes among it, or a smooth surface over it; a sample
-/// is kept as its bit pattern, as an unsigned one of 32 bits has to be.
 fn picture(w: u32, h: u32, n: usize, bits: u8, signed: bool, smooth: bool, seed: u64) -> Image {
     let (lo, hi) = range(bits, signed);
     let span = (hi - lo) as f64;
@@ -85,7 +79,6 @@ fn crop(image: &Image, r: Region) -> Image {
     Image { components }
 }
 
-/// Every component's rows as stripes hand them over, joined.
 fn stripes(doc: &Document, cs: &[u8], view: &View) -> Image {
     let mut out: Option<Image> = None;
     doc.decode_view_stripes(cs, view, &mut |s| {
@@ -112,8 +105,6 @@ fn with_threads<R: Send>(n: usize, f: impl FnOnce() -> R + Send) -> R {
         .install(f)
 }
 
-/// Codes `image` losslessly with `opts`, and decodes it whole, in stripes, over a region,
-/// on one thread and at reduced sizes, each way agreeing with the others.
 fn check(what: &str, image: &Image, opts: &Options) {
     let cs = encode::encode(image, opts).unwrap_or_else(|e| panic!("{what}: {e}"));
     let doc = Document::parse(&cs).unwrap();
@@ -176,12 +167,10 @@ fn check(what: &str, image: &Image, opts: &Options) {
     }
 }
 
-/// The block coders a stream is saved with: classic, and HT in the Plus edition.
 fn styles() -> Vec<BlockStyle> {
     vec![BlockStyle(0)]
 }
 
-/// The reversible 5/3 kernel as an ATK marker segment gives it.
 fn kernel_53() -> Atk {
     let step = |epsilon, beta: f64, c: f64| LiftingStep {
         offset: None,

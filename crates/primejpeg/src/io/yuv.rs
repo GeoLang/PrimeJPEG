@@ -1,26 +1,17 @@
-//! Raw planar YUV and grey frames.
-
 use super::{Raster, Samples};
 use crate::decode::{Component, Image, MAX_SAMPLES};
 use crate::error::{Error, Result};
 
-/// Raw frame layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
-    /// Luma width.
     pub width: u32,
-    /// Luma height.
     pub height: u32,
-    /// Chroma sub-sampling; `None` for grey.
     pub sub: Option<(u8, u8)>,
-    /// Bits per sample, 8 to 16; more than 8 is stored little-endian in two bytes.
     pub bits: u8,
-    /// Frame number to read.
     pub frame: usize,
 }
 
 impl Layout {
-    /// Parses a `WxH` size and a pixel format such as `yuv420p10le`.
     pub fn parse(size: &str, pix: &str, frame: usize) -> Result<Layout> {
         let bad = || Error::invalid("raw layout", format!("'{size}' '{pix}'"));
         let (w, h) = size.split_once('x').ok_or_else(bad)?;
@@ -52,11 +43,6 @@ impl Layout {
         })
     }
 
-    /// The layout and frame rate a YUV file's name gives, in the order `<width> <height> [fps]
-    /// [precision] <format>`, as in `video_1920x1080p_60_10b_420.yuv`: tokens between `x`,
-    /// `_`, `-`, `+`, `*`, `.` or spaces; a `p` may follow the height, `b` follows the
-    /// precision, and the format is `444`, `422`, `420` or `Y`. Deeper samples are two bytes,
-    /// little-endian, as `parse` has them.
     pub fn from_name(name: &str) -> Option<(Layout, Option<u32>)> {
         let stem = name.rsplit(['/', '\\']).next()?;
         let stem = stem.rsplit_once('.').map_or(stem, |s| s.0);
@@ -113,7 +99,6 @@ impl Layout {
         }
     }
 
-    /// Pixel format name, such as `yuv422p` or `gray16le`.
     pub fn name(&self) -> String {
         let base = match self.sub {
             None => "gray",
@@ -129,7 +114,6 @@ impl Layout {
     }
 }
 
-/// Reads one frame of planar YUV or grey.
 pub fn read(data: &[u8], l: Layout) -> Result<Raster> {
     let bytes = if l.bits > 8 { 2 } else { 1 };
     let planes = l.planes();
@@ -176,8 +160,6 @@ pub fn read(data: &[u8], l: Layout) -> Result<Raster> {
     Ok(r)
 }
 
-/// Streams one grey or three Y, Cb, Cr planes stripe by stripe. Channels after the third,
-/// a mask or an opacity that the format has no place for, are left out.
 #[derive(Debug)]
 pub struct Writer<W> {
     out: W,
@@ -187,7 +169,6 @@ pub struct Writer<W> {
 }
 
 impl<W: std::io::Write + std::io::Seek> Writer<W> {
-    /// Plans planes of `heights` rows for channels like those of `first`.
     pub fn new(out: W, first: &Image, heights: &[u32]) -> Result<Self> {
         let c = &first.components[..first.components.len().min(3)];
         let heights = &heights[..heights.len().min(c.len())];
@@ -244,7 +225,6 @@ impl<W: std::io::Write + std::io::Seek> Writer<W> {
         })
     }
 
-    /// Writes the rows of `stripe` into their planes.
     pub fn rows(&mut self, stripe: &Image) -> Result<()> {
         let deep = self.layout.bits > 8;
         for (comp, at) in stripe.components.iter().zip(&mut self.at) {
@@ -263,19 +243,16 @@ impl<W: std::io::Write + std::io::Seek> Writer<W> {
         Ok(())
     }
 
-    /// The planes' layout.
     pub fn layout(&self) -> Layout {
         self.layout
     }
 
-    /// Flushes the planes written and returns the sink.
     pub fn finish(mut self) -> Result<W> {
         self.out.flush()?;
         Ok(self.out)
     }
 }
 
-/// Writes one grey or three Y, Cb, Cr planes and returns their layout.
 pub fn write(r: &Raster) -> Result<(Vec<u8>, Layout)> {
     r.reserve()?;
     let heights: Vec<u32> = r.image.components.iter().map(|c| c.height).collect();

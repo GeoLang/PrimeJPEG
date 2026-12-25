@@ -1,5 +1,3 @@
-//! Colour rendering of decoded images: palettes, channel definitions and colour spaces.
-
 use crate::Document;
 use crate::codestream::{Codestream, ComponentSiz, Siz};
 use crate::decode::geom::{Rect, ceil_shift, image_rect};
@@ -8,40 +6,26 @@ use crate::error::{Error, Result};
 use crate::jp2::{ChannelKind, CodestreamHeader, Colour, Layer, Mapping, Opacity};
 use rayon::prelude::*;
 
-/// Colour space of rendered samples.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Space {
-    /// sRGB, or the codestream samples taken as sRGB.
     Srgb,
-    /// Greyscale.
     Grey,
-    /// A colour space that was not converted, by name.
     Unconverted(String),
 }
 
-/// A decoded image with palette, channel mapping and colour conversion applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rendered {
-    /// Width in samples.
     pub width: u32,
-    /// Height in samples.
     pub height: u32,
-    /// Colour space of the colour channels.
     pub space: Space,
-    /// Number of colour channels, excluding alpha.
     pub colour_channels: usize,
-    /// Whether the last component of `image` is alpha.
     pub alpha: bool,
-    /// Colour channels, then alpha if present.
     pub image: Image,
-    /// Channels that are neither colour nor alpha.
     pub extra: Vec<Component>,
-    /// Damage skipped while decoding.
     pub warnings: Vec<Error>,
 }
 
 impl Rendered {
-    /// Moves the samples out, leaving no channels behind.
     pub fn take(&mut self) -> Rendered {
         std::mem::replace(
             self,
@@ -61,19 +45,15 @@ impl Rendered {
     }
 }
 
-/// A 3x3 matrix, a row an output.
 pub(crate) type Matrix = [[f64; 3]; 3];
-/// The opacity channel, and whether the colours come premultiplied by it.
 type Alpha = Option<(usize, bool)>;
 
-/// Linear sRGB to XYZ, adapted to the D50 white of the profile connection space.
 pub(crate) const SRGB_D50: Matrix = [
     [0.4360747, 0.3850649, 0.1430804],
     [0.2225045, 0.7168786, 0.0606169],
     [0.0139322, 0.0971045, 0.7141733],
 ];
 
-/// Linear ROMM-RGB to XYZ at D50.
 const ROMM_D50: Matrix = [
     [0.7977, 0.1352, 0.0313],
     [0.2880, 0.7119, 0.0001],
@@ -81,8 +61,6 @@ const ROMM_D50: Matrix = [
 ];
 
 #[derive(Debug, Clone)]
-/// A tone curve to linear light: a power, a sampled table, an ICC parametric curve of the given
-/// kind, or ROMM-RGB's.
 enum Curve {
     Gamma(f64),
     Table(Vec<f64>),
@@ -121,29 +99,19 @@ impl Curve {
 }
 
 #[derive(Debug, Clone)]
-/// How a file's colour channels become sRGB.
 enum Plan {
     Srgb,
     Grey,
-    /// Luma and colour differences: the red and blue luma weights, and whether the samples use
-    /// the studio range (16 to 235 and 240 at 8 bits) rather than the full one.
     Ycc(f64, f64, bool),
-    /// Full-range YCC of inverted CMY, with black apart, printed through the press profile.
     Ycck(Option<Box<crate::icc::Transform>>),
-    /// Linear light at 8192 a unit from -0.5 (IEC 61966-2-2), colour or grey.
     ScRgb(bool),
-    /// sRGB values of extended range, offset and scaled for 10 or more bits (PIMA 7667).
     ESrgb,
-    /// BT.601 luma and colour differences of e-sRGB values, the differences halved
-    /// (PIMA 7667, Annex B).
     ESycc,
-    /// Photo CD YCC of BT.709 primaries and transfer.
     PhotoYcc,
     Cmy,
     Cmyk,
     BiLevel(bool),
     Lab([f64; 6]),
-    /// CIECAM97s lightness and its two chroma axes, the range and offset of each (CIE 131).
     Jab([f64; 6]),
     Rgb(Box<[Curve; 3]>, Matrix),
     GreyCurve(Curve, bool),
@@ -152,7 +120,6 @@ enum Plan {
 }
 
 impl Plan {
-    /// Colour channels the plan takes, opacity apart.
     fn colours(&self) -> usize {
         match self {
             Plan::Grey | Plan::BiLevel(_) | Plan::GreyCurve(..) | Plan::ScRgb(true) => 1,
@@ -169,12 +136,10 @@ fn be_u32(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
 }
 
-/// An ICC s15Fixed16 number.
 fn s15(b: &[u8], at: usize) -> Option<f64> {
     Some(be_u32(b, at)? as i32 as f64 / 65536.0)
 }
 
-/// The data of tag `sig` of the profile `p`.
 pub(crate) fn icc_tag<'a>(p: &'a [u8], sig: &[u8; 4]) -> Option<&'a [u8]> {
     let n = be_u32(p, 128)?.min(1024) as usize;
     (0..n).find_map(|i| {
@@ -188,7 +153,6 @@ pub(crate) fn icc_tag<'a>(p: &'a [u8], sig: &[u8; 4]) -> Option<&'a [u8]> {
     })
 }
 
-/// A `curv` or `para` tag as a curve.
 fn icc_curve(t: &[u8]) -> Option<Curve> {
     match t.get(0..4)? {
         b"curv" => {
@@ -221,8 +185,6 @@ fn icc_curve(t: &[u8]) -> Option<Curve> {
     }
 }
 
-/// A plan from the matrix and curves of a profile, or from its grey curve: what a restricted ICC
-/// profile holds. None where the profile needs the full transform.
 fn icc_plan(p: &[u8]) -> Option<Plan> {
     let lab = match p.get(20..24)? {
         b"XYZ " => false,
@@ -261,7 +223,6 @@ fn icc_plan(p: &[u8]) -> Option<Plan> {
     }
 }
 
-/// Channels of a profile's device space, from its header.
 fn icc_colours(p: &[u8]) -> usize {
     match p.get(16..20) {
         Some(b"GRAY") => 1,
@@ -270,7 +231,6 @@ fn icc_colours(p: &[u8]) -> usize {
     }
 }
 
-/// Colour channels of an enumerated colour space.
 fn enumerated_colours(space: u32) -> usize {
     match space {
         0 | 15 | 17 | 26 => 1,
@@ -279,13 +239,8 @@ fn enumerated_colours(space: u32) -> usize {
     }
 }
 
-/// What CMYK means when a file names no profile: SWOP press inks, as most viewers take it.
-/// This is the compact public-domain (CC0) profile of the Compact-ICC-Profiles collection,
-/// built from the CGATS TR 001 characterisation data.
 const PRESS: &[u8] = include_bytes!("CGATS001Compat-v2-micro.icc");
 
-/// The plan for one colour specification; as an error, the note of a space that is not
-/// understood.
 fn plan(file: &[u8], c: &Colour) -> std::result::Result<Plan, Plan> {
     match c {
         Colour::Enumerated { space, params, .. } => {
@@ -342,8 +297,6 @@ fn plan(file: &[u8], c: &Colour) -> std::result::Result<Plan, Plan> {
     }
 }
 
-/// The plan of the understood colour specification of highest precedence. With none, the
-/// first unknown space is noted, or sRGB or grey assumed from the count of channels.
 fn choose(file: &[u8], colours: &[Colour], channels: usize) -> Plan {
     let mut best: Option<(i8, Plan)> = None;
     let mut fallback = None;
@@ -371,7 +324,6 @@ fn choose(file: &[u8], colours: &[Colour], channels: usize) -> Plan {
         })
 }
 
-/// `area` widened by what sub-sampled components need around it to be brought to full size.
 fn sampled_area(s: &Siz, reduce: u32, area: Rect) -> Rect {
     let pad = |d: fn(&ComponentSiz) -> u8| {
         let ds = s.components.iter().map(|c| d(c).max(1) as u32);
@@ -392,8 +344,6 @@ fn sampled_area(s: &Siz, reduce: u32, area: Rect) -> Rect {
     .intersect(&image_rect(s))
 }
 
-/// The output grid of an area at a reduced size: the finest sub-sampling each way, the area's first
-/// place and its size.
 struct Grid {
     mdx: u32,
     mdy: u32,
@@ -429,8 +379,6 @@ fn grid(s: &Siz, reduce: u32, area: Rect) -> Grid {
     }
 }
 
-/// Every component of `image` at the size of the output grid, sub-sampled ones enlarged, cut to
-/// `area`.
 fn full_size(
     cs: &Codestream,
     image: Image,
@@ -490,7 +438,6 @@ fn full_size(
         .collect())
 }
 
-/// Channels from components through the palette and component mapping boxes.
 fn map_channels(
     comps: Vec<Component>,
     h: &CodestreamHeader,
@@ -584,7 +531,6 @@ pub(crate) fn matmul(a: &Matrix, b: &Matrix) -> Matrix {
     [0, 1, 2].map(|i| [0, 1, 2].map(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum()))
 }
 
-/// The sRGB transfer curve, from linear light.
 pub(crate) fn encode_srgb(v: f64) -> f64 {
     let v = v.clamp(0.0, 1.0);
     if v <= 0.0031308 {
@@ -594,7 +540,6 @@ pub(crate) fn encode_srgb(v: f64) -> f64 {
     }
 }
 
-/// The colour channels converted as `plan` says, at `precision` bits.
 fn convert(plan: &Plan, colours: &[Component], precision: u8) -> (Space, Vec<Vec<i32>>) {
     let n = colours[0].data.len();
     let scale: Vec<(f64, f64)> = colours
@@ -795,52 +740,37 @@ fn convert(plan: &Plan, colours: &[Component], precision: u8) -> (Space, Vec<Vec
     }
 }
 
-/// R'G'B' from luma and colour differences centred on zero, by luma weights `kr` and `kb`.
 fn ycc_to_rgb([y, cb, cr]: [f64; 3], kr: f64, kb: f64) -> [f64; 3] {
     let r = y + 2.0 * (1.0 - kr) * cr;
     let b = y + 2.0 * (1.0 - kb) * cb;
     [r, (y - kr * r - kb * b) / (1.0 - kr - kb), b]
 }
 
-/// Sharpened cone responses from XYZ (CIE 131, equation 2.2).
 const BRADFORD: Matrix = [
     [0.8951, 0.2664, -0.1614],
     [-0.7502, 1.7135, 0.0367],
     [0.0389, -0.0685, 1.0296],
 ];
 
-/// Hunt-Pointer-Estevez cone responses from XYZ (CIE 131, equation 2.14).
 const HPE: Matrix = [
     [0.38971, 0.68898, -0.07868],
     [-0.22981, 1.18340, 0.04641],
     [0.0, 0.0, 1.0],
 ];
 
-/// The CIECAM97s colour appearance model run backwards (CIE 131, clause 4.2), for an average
-/// surround and a background a fifth as bright as the white.
 struct Cam97 {
-    /// The luminance level adaptation factor.
     fl: f64,
-    /// Background over white.
     n: f64,
     nbb: f64,
-    /// The surround's exponent times the base exponent.
     cz: f64,
-    /// The exponent on the short-wavelength response.
     p: f64,
-    /// What adaptation scales each sharpened response by.
     gain: [f64; 3],
-    /// The white's achromatic response.
     aw: f64,
-    /// Sharpened responses from Hunt-Pointer-Estevez ones.
     sharpen: Matrix,
-    /// XYZ from sharpened responses.
     xyz: Matrix,
 }
 
 impl Cam97 {
-    /// The model for a `white` of Y 100, an adapting field of `la` cd/m2 and a degree `d` of
-    /// adaptation to the white.
     fn new(white: [f64; 3], la: f64, d: f64) -> Self {
         let k = 1.0 / (5.0 * la + 1.0);
         let fl = 0.2 * k.powi(4) * 5.0 * la + 0.1 * (1.0 - k.powi(4)).powi(2) * (5.0 * la).cbrt();
@@ -872,7 +802,6 @@ impl Cam97 {
         }
     }
 
-    /// XYZ, the white's Y at 100, of lightness `j` and the chroma axes C cos h and C sin h.
     fn xyz(&self, j: f64, a: f64, b: f64) -> [f64; 3] {
         if j <= 0.0 {
             return [0.0; 3];
@@ -918,8 +847,6 @@ impl Cam97 {
     }
 }
 
-/// The eccentricity factor at a hue angle in degrees, between the unique hues on either side
-/// (CIE 131, equation 2.21).
 fn eccentricity(h: f64) -> f64 {
     const HUES: [(f64, f64); 5] = [
         (20.14, 0.8),
@@ -939,7 +866,6 @@ fn quantize(v: impl Iterator<Item = f64>, precision: u8) -> Vec<i32> {
     v.map(|x| (x.clamp(0.0, 1.0) * m).round() as i32).collect()
 }
 
-/// Which channel is which colour, and which the opacity, from the channel definitions.
 fn channel_order(
     defs: Option<&[crate::jp2::ChannelDef]>,
     opacity: Option<Opacity>,
@@ -991,8 +917,6 @@ fn channel_order(
     Ok((colours, alpha))
 }
 
-/// A rendered image from a plan and the channels: colours converted unless `native`, opacity kept
-/// beside them.
 fn assemble(
     plan: Plan,
     chans: Vec<Component>,
@@ -1096,9 +1020,6 @@ fn assemble(
 }
 
 impl Document {
-    /// Width, height, channels and precision of `area` at `reduce` when it renders as its
-    /// decoded samples: one grey or three RGB unsigned components of one size and depth of up
-    /// to 16 bits, with no palette, channel definitions or colour conversion.
     pub(crate) fn plain(
         &self,
         file: &[u8],
@@ -1160,24 +1081,18 @@ impl Document {
         (ok && fits).then_some((g.w, g.h, n, c0.precision))
     }
 
-    /// Renders the first compositing layer to sRGB or grey.
     pub fn render(&self, file: &[u8]) -> Result<Rendered> {
         self.render_with(file, false, 0, None)
     }
 
-    /// Renders with the `reduce` highest resolution levels discarded.
     pub fn render_reduced(&self, file: &[u8], reduce: u32) -> Result<Rendered> {
         self.render_with(file, false, reduce, None)
     }
 
-    /// Renders, keeping sRGB and grey samples at their coded precision.
     pub fn render_native(&self, file: &[u8]) -> Result<Rendered> {
         self.render_with(file, true, 0, None)
     }
 
-    /// Renders like [`Document::render_reduced`], or [`Document::render_native`] when `native`,
-    /// handing `sink` bands of whole rows from top to bottom with the full height; returns the
-    /// damage skipped.
     pub fn render_stripes(
         &self,
         file: &[u8],
@@ -1188,7 +1103,6 @@ impl Document {
         self.render_area(file, native, reduce, None, &mut |r, h| sink(r.take(), h))
     }
 
-    /// Renders the file, or an `area` of it, at a size reduced `reduce` times.
     pub(crate) fn render_with(
         &self,
         file: &[u8],
@@ -1228,8 +1142,6 @@ impl Document {
         Ok(Rendered { warnings, ..whole })
     }
 
-    /// Renders an area and hands it to `sink`, in bands where the picture is decoded in bands;
-    /// returns what the decoder had to pass over.
     pub(crate) fn render_area(
         &self,
         file: &[u8],
@@ -1286,7 +1198,6 @@ impl Document {
         Ok(cs.warnings.iter().cloned().chain(damage).collect())
     }
 
-    /// Renders an area in one piece, with everything a JP2 or JPX file can ask for.
     fn render_whole(&self, file: &[u8], native: bool, reduce: u32, area: Rect) -> Result<Rendered> {
         let mut warnings = Vec::new();
         let mut decode = |cs: &Codestream, bytes: &[u8]| -> Result<Vec<Component>> {

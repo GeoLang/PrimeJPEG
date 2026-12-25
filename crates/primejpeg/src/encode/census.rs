@@ -1,13 +1,6 @@
-//! A census of a classic code-block's coding passes, taken without coding it. Bit-planes are laid
-//! out as a mask of 64 samples a row, so the samples each pass visits are found with word
-//! operations. The distortion a pass takes off is exact; its bits are estimated from the entropy of
-//! its decisions, and scaled to bytes by a fit on blocks that were coded.
-
 use super::block::Src;
 use std::cell::RefCell;
 
-/// Census of one coding pass: class (0 significance, 1 refinement, 2 cleanup), estimated
-/// bits and exact distortion reduction in squared quantiser steps.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Pass {
     pub kind: u8,
@@ -15,8 +8,6 @@ pub(crate) struct Pass {
     pub dist: f64,
 }
 
-/// A tile's magnitudes, 64 a row; per-row magnitude ORs; its bit-planes, a mask a row; and for each
-/// plane the samples significant at it or above.
 struct Scratch {
     mag: Vec<u32>,
     row_top: [u32; 64],
@@ -39,7 +30,6 @@ thread_local! {
     static SCRATCH: RefCell<Scratch> = RefCell::default();
 }
 
-/// Bits to tell which `k` of `n` candidates are hits, coded at their own frequency.
 fn h2(k: f64, n: f64) -> f64 {
     if k <= 0.0 || k >= n {
         return 0.0;
@@ -58,7 +48,6 @@ fn entropy() -> &'static [[f32; 65]; 65] {
 }
 
 #[inline(always)]
-/// An 8x8 matrix of bits, a row a byte, transposed.
 pub(super) fn transpose8(mut x: u64) -> u64 {
     let t = (x ^ (x >> 7)) & 0x00AA_00AA_00AA_00AA;
     x ^= t ^ (t << 7);
@@ -69,7 +58,6 @@ pub(super) fn transpose8(mut x: u64) -> u64 {
 }
 
 #[inline(always)]
-/// The count of set bits in each byte of `x`, in that byte.
 fn bytecount(x: u64) -> u64 {
     let x = x - ((x >> 1) & 0x5555_5555_5555_5555);
     let x = (x & 0x3333_3333_3333_3333) + ((x >> 2) & 0x3333_3333_3333_3333);
@@ -222,7 +210,6 @@ fn quant_i16(values: &[i16], out: &mut [u32], shr4: bool) -> u32 {
     }
 }
 
-/// The magnitudes of a tile in quantiser steps, 64 a row; returns their OR and writes each row's OR.
 fn quantise(w: usize, h: usize, src: Src, mag: &mut [u32], row_top: &mut [u32; 64]) -> u32 {
     let mut top = 0;
     for y in 0..h {
@@ -341,7 +328,6 @@ mod avx2 {
 mod avx512 {
     use std::arch::x86_64::*;
 
-    /// [`super::scaled`] sixteen samples at a time, saturating like `as`.
     #[target_feature(enable = "avx512f")]
     pub(super) fn scaled(values: &[f32], inv: f32, out: &mut [u32]) {
         let k = _mm512_set1_ps(inv);
@@ -362,12 +348,9 @@ mod avx512 {
     }
 }
 
-/// The eight bit-planes of byte `j` of 64 magnitudes: bit `x` of plane `q` is bit `8 j + q` of
-/// `row[x]`.
 #[cfg(target_arch = "aarch64")]
 pub(super) fn planes8(row: &[u32; 64], j: usize) -> [u64; 8] {
     use std::arch::aarch64::*;
-    /// Where plane `q` finds its byte of samples `8 g..`: byte `q` of the `g`th transposed word.
     static GATHER: [[u8; 16]; 4] = {
         let mut t = [[0; 16]; 4];
         let mut k = 0;
@@ -487,7 +470,6 @@ unsafe fn planes8_avx512(row: &[u32; 64], group: usize) -> [u64; 8] {
     std::array::from_fn(|q| _mm512_test_epi8_mask(bytes, _mm512_set1_epi8((1u8 << q) as i8)))
 }
 
-/// An 8x8 matrix of bytes, a row a word, transposed.
 pub(super) fn transpose_bytes(r: &mut [u64; 8]) {
     for i in 0..4 {
         let t = ((r[i] >> 32) ^ r[i + 4]) & 0xFFFF_FFFF;
@@ -506,8 +488,6 @@ pub(super) fn transpose_bytes(r: &mut [u64; 8]) {
     }
 }
 
-/// The `k` bit-planes of `h` rows of magnitudes: bit x of `planes[q][y]` is bit q of the sample at
-/// (x, y). Eight samples' bytes are turned into eight planes' bytes at a time.
 fn build(h: usize, k: usize, mag: &[u32], row_top: &[u32; 64], planes: &mut [[u64; 64]]) {
     #[cfg(target_arch = "x86_64")]
     let isa = crate::decode::simd::isa();
@@ -595,8 +575,6 @@ fn build(h: usize, k: usize, mag: &[u32], row_top: &[u32; 64], planes: &mut [[u6
     }
 }
 
-/// Pass census of a block, in coding order. Blocks over 64 samples wide or high are counted
-/// in tiles of 64x64 that share the block's bit-planes.
 pub(crate) fn block(w: usize, h: usize, src: Src) -> Vec<Pass> {
     SCRATCH.with(|s| {
         let s = &mut *s.borrow_mut();
@@ -632,7 +610,6 @@ pub(crate) fn block(w: usize, h: usize, src: Src) -> Vec<Pass> {
     })
 }
 
-/// `src` from the sample at (`x`, `y`) on.
 fn shifted(src: Src, x: usize, y: usize) -> Src {
     match src {
         Src::Int { values, stride } => Src::Int {
@@ -673,7 +650,6 @@ fn shifted(src: Src, x: usize, y: usize) -> Src {
 }
 
 impl Scratch {
-    /// Quantises a tile of at most 64x64 samples; returns the OR of its magnitudes.
     fn load(&mut self, w: usize, h: usize, src: Src) -> u32 {
         if self.mag.len() < 64 * h {
             self.mag.resize(64 * h, 0);
@@ -681,7 +657,6 @@ impl Scratch {
         quantise(w, h, src, &mut self.mag, &mut self.row_top)
     }
 
-    /// Census of the loaded tile with `k` bit-planes.
     fn count(&mut self, w: usize, h: usize, k: usize) -> Vec<Pass> {
         self.planes.resize(k + 2, [0; 64]);
         self.sig.resize(k + 2, [0; 64]);
@@ -697,7 +672,6 @@ impl Scratch {
     }
 }
 
-/// A tile's magnitudes `mag`, its size, and a mask `wm` of the columns it has.
 struct Ctx<'a> {
     w: usize,
     h: usize,
@@ -710,8 +684,6 @@ impl Ctx<'_> {
         set[..self.h].iter().map(|x| x.count_ones()).sum::<u32>() as f64
     }
 
-    /// The squared error taken off when the samples of `set` turn significant at plane `p`: each is
-    /// then read as one and a half times the plane's weight.
     fn fresh(&self, set: &[u64], p: usize) -> f64 {
         if p == 0 {
             return self.count(set);
@@ -735,8 +707,6 @@ impl Ctx<'_> {
         2.0 * r * (sum as f64) - r * r * n
     }
 
-    /// Bits to tell which of the candidates `cand` are `hit`, estimated cell by cell of 8x8
-    /// samples.
     fn cells(&self, cand: &[u64], hit: &[u64]) -> f64 {
         let tab = entropy();
         let cw = self.w.div_ceil(8);
@@ -757,7 +727,6 @@ impl Ctx<'_> {
     }
 }
 
-/// The passes of a tile with `k` bit-planes, in coding order.
 fn passes(
     w: usize,
     h: usize,
@@ -914,20 +883,16 @@ fn passes(
     out
 }
 
-/// Rate scale per pass depth and class, fitted on blocks coded in full.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Scale([[f64; 3]; 8]);
 
-/// A pass's bit-plane below the block's first, capped at seven.
 fn depth(pass: usize) -> usize {
     pass.div_ceil(3).min(7)
 }
 
 impl Scale {
-    /// Typical scale, before any block is coded.
     pub const PRIOR: Scale = Scale([[0.11, 0.13, 0.07]; 8]);
 
-    /// Predicted cumulative `(bytes, distortion)` after each pass.
     pub fn points(&self, c: &[Pass]) -> Vec<(f64, f64)> {
         let (mut r, mut d) = (0.0, 0.0);
         c.iter()
@@ -941,7 +906,6 @@ impl Scale {
     }
 }
 
-/// Sums for a fit of bytes per census bit, taken a block at a time.
 #[derive(Default)]
 pub(crate) struct Fit {
     num: [[f64; 3]; 8],
@@ -949,7 +913,6 @@ pub(crate) struct Fit {
 }
 
 impl Fit {
-    /// Takes in a block's census and the cumulative bytes of the passes it was coded to.
     pub fn add(&mut self, c: &[Pass], rates: &[u32]) {
         let mut prev = 0;
         for (i, (p, &r)) in c.iter().zip(rates).enumerate() {
@@ -959,7 +922,6 @@ impl Fit {
         }
     }
 
-    /// Adds the sums of `other`.
     pub fn merge(&mut self, other: &Fit) {
         for (a, b) in self
             .num
@@ -979,7 +941,6 @@ impl Fit {
         }
     }
 
-    /// The scale fitted so far, `prior`'s where nothing was seen.
     pub fn scale(&self, prior: &Scale) -> Scale {
         Scale(std::array::from_fn(|d| {
             std::array::from_fn(|j| match self.den[d][j] {

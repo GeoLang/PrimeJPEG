@@ -1,15 +1,10 @@
-//! Packet headers as the encoder writes them (T.800 B.10): the bit writer with its stuffing, tag
-//! trees, and the header of one packet with the bytes of its code-blocks queued behind it.
-
 use super::t1::CodedBlock;
 use crate::codestream::ComponentCoding;
 use crate::decode::t2::segment_index_from;
 
-/// Header bits, most significant first; the byte after 0xFF takes seven (T.800 B.10.1).
 pub(crate) struct BitWriter {
     pub out: Vec<u8>,
     byte: u8,
-    /// Bits still free in `byte`, of the `cap` it takes.
     left: u32,
     cap: u32,
 }
@@ -42,8 +37,6 @@ impl BitWriter {
         }
     }
 
-    /// Pads the last byte with zeros. A header may not end on 0xFF, so the stuffed byte after one
-    /// is written even when no bit is left for it.
     pub fn finish(mut self) -> Vec<u8> {
         if self.left < self.cap {
             self.out.push(self.byte);
@@ -55,15 +48,10 @@ impl BitWriter {
     }
 }
 
-/// A tag tree over a band's code-blocks, as the encoder walks it (T.800 B.10.2).
 pub(crate) struct TagTree {
-    /// First node and row width of each level, the leaves first.
     levels: Vec<(usize, usize)>,
-    /// The smallest leaf under each node.
     value: Vec<u32>,
-    /// What the decoder already knows each node's value to be at least.
     low: Vec<u32>,
-    /// Nodes whose value has been told in full.
     known: Vec<bool>,
 }
 
@@ -104,7 +92,6 @@ impl TagTree {
         }
     }
 
-    /// Writes what is not yet known of whether the leaf at (`x`, `y`) is below `threshold`.
     pub fn encode(&mut self, bits: &mut BitWriter, x: usize, y: usize, threshold: u32) {
         let mut low = 0;
         for i in (0..self.levels.len()).rev() {
@@ -127,7 +114,6 @@ impl TagTree {
     }
 }
 
-/// What earlier packets of a precinct have said of one band's code-blocks.
 pub(crate) struct BandState {
     pub wide: usize,
     inclusion: TagTree,
@@ -136,11 +122,9 @@ pub(crate) struct BandState {
     sent: Vec<u32>,
 }
 
-/// A precinct's code-blocks of one band, `wide` by `high`, in raster order.
 pub(crate) struct BandBlocks<'a, 'c> {
     pub wide: usize,
     pub high: usize,
-    /// A block, its missing bit-planes, and the passes it has been cut to at the end of each layer.
     pub blocks: Vec<(&'a CodedBlock, u32, &'c [u32])>,
 }
 
@@ -166,7 +150,6 @@ impl BandState {
     }
 }
 
-/// The codeword for `n` coding passes (T.800 Table B.4).
 fn passes_code(bits: &mut BitWriter, n: u32) {
     match n {
         1 => bits.bits(0, 1),
@@ -177,8 +160,6 @@ fn passes_code(bits: &mut BitWriter, n: u32) {
     }
 }
 
-/// The HT set, of three passes each, that holds the last pass a block sends. The sets before it are
-/// not sent: the count of missing bit-planes says which bit-plane the set is at.
 pub(crate) fn ht_set(cuts: &[u32]) -> u32 {
     cuts.last().map_or(0, |&c| c.saturating_sub(1) / 3)
 }
@@ -187,8 +168,6 @@ fn bit_len(v: u32) -> u32 {
     32 - v.leading_zeros()
 }
 
-/// Writes the header of a precinct's packet for `layer` to `head`, in the order of T.800 B.10.8,
-/// and queues the bytes each block adds in `body`. With `eph` the header ends in an EPH marker.
 pub(crate) fn packet<'a>(
     layer: usize,
     bands: &[BandBlocks<'a, '_>],

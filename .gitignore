@@ -11,7 +11,5 @@ fuzz/artifacts/
 .DS_Store
 /tests/conformance/
 fuzz/Cargo.lock
-/crates/primejpeg-node/primejpeg.node
-/crates/primejpeg-node/node_modules/
 __pycache__/
 /web/pkg/

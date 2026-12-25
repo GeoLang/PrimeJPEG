@@ -1,5 +1,3 @@
-//! Flat decode and encode calls shared by the C, Node, Python and WebAssembly bindings.
-
 use crate::codestream::{BlockStyle, Codestream, Progression, Siz};
 use crate::decode::geom::{Rect, ceil_shift, image_rect, tile_owned, tiles_over};
 use crate::decode::{Component, Image, image, t2};
@@ -9,148 +7,87 @@ use crate::jp2::Colour;
 use crate::profile::{self, Profile};
 use crate::{Document, Rendered};
 
-/// Rectangle in full-resolution image coordinates, relative to the image origin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Region {
-    /// Left edge.
     pub x: u32,
-    /// Top edge.
     pub y: u32,
-    /// Width.
     pub width: u32,
-    /// Height.
     pub height: u32,
 }
 
-/// What to decode: resolution levels to discard, quality layers to keep, area.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct View {
-    /// Highest resolutions discarded.
     pub reduce: u32,
-    /// Quality layers kept; `None` keeps all.
     pub layers: Option<u16>,
-    /// Area to decode; `None` is the whole image.
     pub region: Option<Region>,
 }
 
-/// Sample layout of `Document::pixels`; `colour` renders RGBA through the file's colour spec.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Output {
-    /// Components in output order; `None` is all of them.
     pub components: Option<Vec<usize>>,
-    /// Bits per output sample, 8 or 16.
     pub bits: u8,
-    /// Interleave channels per pixel instead of writing planes.
     pub interleaved: bool,
-    /// Render RGBA instead of raw components.
     pub colour: bool,
 }
 
-/// Packed samples, native-endian when `bits` is 16.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pixels {
-    /// Width of the first channel.
     pub width: u32,
-    /// Height of the first channel.
     pub height: u32,
-    /// Channel count.
     pub channels: u32,
-    /// Bits per sample, 8 or 16.
     pub bits: u8,
-    /// Packed samples.
     pub data: Vec<u8>,
 }
 
-/// Size and sample format of one component.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComponentInfo {
-    /// Width in samples.
     pub width: u32,
-    /// Height in samples.
     pub height: u32,
-    /// Bits per sample.
     pub precision: u8,
-    /// Samples are signed.
     pub signed: bool,
-    /// Horizontal sub-sampling.
     pub dx: u8,
-    /// Vertical sub-sampling.
     pub dy: u8,
 }
 
-/// Summary of a document's main header and file boxes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Info {
-    /// File brand, or `j2k` for a raw codestream.
     pub format: String,
-    /// Image width.
     pub width: u32,
-    /// Image height.
     pub height: u32,
-    /// Image origin on the reference grid.
     pub x0: u32,
-    /// Image origin on the reference grid.
     pub y0: u32,
-    /// Components.
     pub components: Vec<ComponentInfo>,
-    /// Nominal tile width.
     pub tile_width: u32,
-    /// Nominal tile height.
     pub tile_height: u32,
-    /// Tile columns.
     pub tiles_across: u32,
-    /// Tile rows.
     pub tiles_down: u32,
-    /// Tile-parts in the codestream.
     pub tile_parts: usize,
-    /// Decomposition levels in COD.
     pub levels: u8,
-    /// Quality layers.
     pub layers: u16,
-    /// Progression order in COD.
     pub progression: Progression,
-    /// Reversible 5/3 wavelet.
     pub reversible: bool,
-    /// HT code-blocks.
     pub ht: bool,
-    /// Capabilities (`Rsiz`).
     pub rsiz: u16,
-    /// Codestreams in the file.
     pub codestreams: usize,
-    /// Colour specification, empty for a raw codestream.
     pub colour: String,
 }
 
-/// Encoder settings exposed to the bindings; `rates` are bits per pixel, one per layer.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EncodeSettings {
-    /// Reversible coding with a final lossless layer.
     pub lossless: bool,
-    /// Layer rates in bits per pixel.
     pub rates: Vec<f64>,
-    /// Irreversible quality from 0 to 100.
     pub quality: Option<f64>,
-    /// Quality layers, at most 65535.
     pub layers: u32,
-    /// Decomposition levels.
     pub levels: Option<u8>,
-    /// Tile size.
     pub tiles: Option<(u32, u32)>,
-    /// Progression order.
     pub order: Option<Progression>,
-    /// HT code-blocks.
     pub ht: bool,
-    /// Profile name, as for `primejpeg encode --profile`.
     pub profile: Option<String>,
-    /// Wrap the codestream in a JP2 file.
     pub jp2: bool,
-    /// Worker threads.
     pub threads: Option<usize>,
-    /// COM marker text.
     pub comment: Option<String>,
 }
 
-/// Four-letter name of a progression order.
 pub fn order_name(p: Progression) -> &'static str {
     match p {
         Progression::Lrcp => "LRCP",
@@ -161,7 +98,6 @@ pub fn order_name(p: Progression) -> &'static str {
     }
 }
 
-/// Progression order from its four-letter name, in any case.
 pub fn parse_order(v: &str) -> Result<Progression> {
     Ok(match v.to_ascii_uppercase().as_str() {
         "LRCP" => Progression::Lrcp,
@@ -224,7 +160,6 @@ fn keep_layers(cs: &mut Codestream, data: &[u8], layers: u16) -> Vec<u8> {
 }
 
 impl Document {
-    /// Header summary.
     pub fn info(&self) -> Info {
         let cs = &self.codestream;
         let s = &cs.siz;
@@ -296,8 +231,6 @@ impl Document {
         Ok(w)
     }
 
-    /// The document as `view` sees it: itself, unless the view keeps fewer quality layers
-    /// than there are and the codestream is put together anew without the rest.
     fn narrow(&self, file: &[u8], view: &View) -> std::borrow::Cow<'_, Document> {
         let cs = &self.codestream;
         let total = cs.main.cod.as_ref().map_or(1, |c| c.layers);
@@ -315,7 +248,6 @@ impl Document {
         })
     }
 
-    /// Size of a decoded component, or of the rendered image when `component` is `None`.
     pub fn view_size(&self, view: &View, component: Option<usize>) -> Result<(u32, u32)> {
         let s = &self.codestream.siz;
         let (dx, dy) = match component {
@@ -331,7 +263,6 @@ impl Document {
         Ok((at(w.x1, dx) - at(w.x0, dx), at(w.y1, dy) - at(w.y0, dy)))
     }
 
-    /// Finds the tile-parts `view` needs, after [`Document::parse_main_header`].
     pub fn walk_view(&mut self, file: &[u8], view: &View) -> Result<()> {
         let data = match &self.assembled {
             Some(v) => v.as_slice(),
@@ -345,7 +276,6 @@ impl Document {
         self.codestream.walk_through(data, &tiles)
     }
 
-    /// Decodes only the code-blocks and layers `view` needs.
     pub fn decode_view(&self, file: &[u8], view: &View) -> Result<Image> {
         let area = self.window(view.region)?;
         let doc = self.narrow(file, view);
@@ -353,9 +283,6 @@ impl Document {
         image::decode(cs, bytes, reduce, area).map(|(image, _)| image)
     }
 
-    /// Decodes `view` straight into caller-owned component `planes` matching
-    /// [`Document::view_size`], skipping intermediate row buffers and copies, and returns any
-    /// skipped damage warnings.
     pub fn decode_view_planes(
         &self,
         file: &[u8],
@@ -370,21 +297,18 @@ impl Document {
         Ok(cs.warnings.iter().cloned().chain(damage).collect())
     }
 
-    /// Like `decode_view`, with the file's colour handling applied.
     pub fn render_view(&self, file: &[u8], view: &View) -> Result<Rendered> {
         let area = self.window(view.region)?;
         self.narrow(file, view)
             .render_with(file, false, view.reduce, Some(area))
     }
 
-    /// Like `render_view`, keeping sRGB and grey samples at their coded precision.
     pub fn render_view_native(&self, file: &[u8], view: &View) -> Result<Rendered> {
         let area = self.window(view.region)?;
         self.narrow(file, view)
             .render_with(file, true, view.reduce, Some(area))
     }
 
-    /// Decodes `view` in bands of whole rows from top to bottom; returns the damage skipped.
     pub fn decode_view_stripes(
         &self,
         file: &[u8],
@@ -399,17 +323,11 @@ impl Document {
         Ok(cs.warnings.iter().cloned().chain(damage).collect())
     }
 
-    /// Width, height, channels and precision of what [`Document::decode_view_bytes`] delivers
-    /// for `view`; `None` when the view needs rendering (palettes, channel definitions, colour
-    /// conversion, signed, sub-sampled or mixed components).
     pub fn bytes_layout(&self, file: &[u8], view: &View) -> Result<Option<(u32, u32, usize, u8)>> {
         let area = self.window(view.region)?;
         Ok(self.plain(file, view.reduce, area))
     }
 
-    /// Decodes `view` straight to interleaved samples, rows from the top in bands: one byte per
-    /// sample up to 8 bits of precision, else two, big-endian when `big`. Returns `None`, having
-    /// decoded nothing, when [`Document::bytes_layout`] is `None`; else the damage skipped.
     pub fn decode_view_bytes(
         &self,
         file: &[u8],
@@ -428,7 +346,6 @@ impl Document {
         Ok(Some(cs.warnings.iter().cloned().chain(damage).collect()))
     }
 
-    /// Renders `view` like [`Document::render_stripes`], at coded precision when `native`.
     pub fn render_view_stripes(
         &self,
         file: &[u8],
@@ -441,7 +358,6 @@ impl Document {
             .render_area(file, native, view.reduce, Some(area), sink)
     }
 
-    /// Area of tile `t` relative to the image origin.
     pub fn tile_region(&self, t: u32) -> Result<Region> {
         let s = &self.codestream.siz;
         if t as u64 >= s.tile_count() {
@@ -456,8 +372,6 @@ impl Document {
         })
     }
 
-    /// View at the smallest resolution at least `width` by `height`, keeping layers in
-    /// proportion to the area kept.
     pub fn fit(&self, width: u32, height: u32) -> Result<View> {
         let cod = self.codestream.main.cod.as_ref();
         let levels = cod.map_or(0, |c| c.coding.levels) as u32;
@@ -481,7 +395,6 @@ impl Document {
         Ok(view)
     }
 
-    /// Decodes `view` and packs it as `out` asks.
     pub fn pixels(&self, file: &[u8], view: &View, out: &Output) -> Result<Pixels> {
         if out.bits != 8 && out.bits != 16 {
             return Err(Error::invalid("sample size", format!("{} bits", out.bits)));
@@ -555,13 +468,11 @@ fn unsigned(c: &Component, v: i32) -> i64 {
     }
 }
 
-/// Bytes `pack` writes for these components.
 pub fn packed_len(comps: &[&Component], bits: u8) -> usize {
     let size = bits.div_ceil(8) as usize;
     comps.iter().map(|c| c.data.len() * size).sum()
 }
 
-/// Packs samples into `out`, shifting precisions above `bits` down and offsetting signed ones.
 pub fn pack(comps: &[&Component], bits: u8, interleaved: bool, out: &mut [u8]) -> Result<()> {
     if bits != 8 && bits != 16 {
         return Err(Error::invalid("sample size", format!("{bits} bits")));
@@ -602,7 +513,6 @@ pub fn pack(comps: &[&Component], bits: u8, interleaved: bool, out: &mut [u8]) -
     Ok(())
 }
 
-/// Scales rendered colour (grey replicated) and alpha to full-range RGBA.
 pub fn rgba(r: &Rendered, bits: u8, interleaved: bool) -> Vec<u8> {
     let comps = &r.image.components;
     let n = r.width as usize * r.height as usize;
@@ -634,7 +544,6 @@ pub fn rgba(r: &Rendered, bits: u8, interleaved: bool) -> Vec<u8> {
     out
 }
 
-/// Builds an image of equally sized components from interleaved or planar samples.
 pub fn image_from_samples(
     width: u32,
     height: u32,
@@ -696,7 +605,6 @@ fn layers(s: &EncodeSettings, pixels: f64, reversible: bool) -> Vec<Layer> {
     v
 }
 
-/// Encodes with the same rate and layer rules as `primejpeg encode`.
 pub fn encode_image(image: &Image, s: &EncodeSettings) -> Result<Vec<u8>> {
     let first = image
         .components

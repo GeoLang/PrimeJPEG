@@ -1,5 +1,3 @@
-//! PBM, PGM, PPM and PAM reader and writer.
-
 use super::rows::RowSource;
 use super::{Raster, Samples, Source, budget, stored};
 use crate::decode::{Component, Image};
@@ -36,8 +34,6 @@ pub(crate) fn number(s: &str, what: &'static str) -> Result<u32> {
         .map_err(|_| Error::invalid(what, format!("bad number '{s}'")))
 }
 
-/// The binary P5 or P6 equivalent of an ASCII P1, P2 or P3 file or a P4 bitmap; bitmaps become
-/// 1-bit grey with 0 for black.
 fn binary(data: &[u8]) -> Result<Option<Vec<u8>>> {
     let (bitmap, channels) = match data.get(..2) {
         Some(b"P1" | b"P4") => (true, 1),
@@ -170,8 +166,6 @@ impl Header {
         }
     }
 
-    /// Rows `y` of every channel in one pass over the file, channel `c` into `out` and the
-    /// others into `rest`.
     fn split(
         &self,
         data: &[u8],
@@ -214,7 +208,6 @@ impl Header {
     }
 }
 
-/// Reads a PBM, PGM or PPM file, binary or ASCII.
 pub fn read(data: &[u8]) -> Result<Image> {
     if let Some(b) = binary(data)? {
         return read(&b);
@@ -234,8 +227,6 @@ pub fn read(data: &[u8]) -> Result<Image> {
     Ok(Image { components })
 }
 
-/// PBM, PGM or PPM rows pulled from the file as they are needed; ASCII files and bitmaps are
-/// expanded in memory first.
 #[derive(Debug)]
 pub struct Rows {
     data: Source,
@@ -246,7 +237,6 @@ pub struct Rows {
 }
 
 impl Rows {
-    /// Reads the header of `data`.
     pub fn new(data: Source) -> Result<Rows> {
         let data = match binary(&data)? {
             Some(b) => Source::from(b),
@@ -326,7 +316,6 @@ impl RowSource for Rows {
     }
 }
 
-/// Streams a PGM or PPM file stripe by stripe.
 #[derive(Debug)]
 pub struct Writer<W> {
     out: W,
@@ -336,8 +325,6 @@ pub struct Writer<W> {
 }
 
 impl<W: std::io::Write> Writer<W> {
-    /// Writes the header of `height` rows of channels like those of `first`; `None` for signed,
-    /// deeper than 16-bit or mismatched channels.
     pub fn new(mut out: W, first: &Image, height: u32) -> Result<Option<Self>> {
         let Some(c0) = first.components.first() else {
             return Ok(None);
@@ -363,7 +350,6 @@ impl<W: std::io::Write> Writer<W> {
         }))
     }
 
-    /// Appends the rows of `stripe`.
     pub fn rows(&mut self, stripe: &Image) -> Result<()> {
         let (n, bytes) = (self.n, self.bytes);
         let comps = &stripe.components[..n];
@@ -408,14 +394,12 @@ impl<W: std::io::Write> Writer<W> {
         Ok(())
     }
 
-    /// Flushes the rows written and returns the sink.
     pub fn finish(mut self) -> Result<W> {
         self.out.flush()?;
         Ok(self.out)
     }
 }
 
-/// Writes PGM or PPM; `None` for signed, deeper than 16-bit or mismatched channels.
 pub fn write(image: &Image) -> Option<Vec<u8>> {
     let height = image.components.first()?.height;
     let mut w = Writer::new(Vec::new(), image, height).ok()??;
@@ -423,7 +407,6 @@ pub fn write(image: &Image) -> Option<Vec<u8>> {
     Some(w.out)
 }
 
-/// Writes a P4 bitmap of one unsigned 1-bit channel, 0 for black; `None` for anything else.
 pub fn write_pbm(image: &Image) -> Option<Vec<u8>> {
     let [c] = &image.components[..] else {
         return None;
@@ -443,7 +426,6 @@ pub fn write_pbm(image: &Image) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Reads a PAM file: grey, RGB and either with alpha, up to 16 bits.
 pub fn read_pam(data: &[u8]) -> Result<Raster> {
     let bad = |d: &str| Error::invalid("PAM", d.to_string());
     let end = data
@@ -503,7 +485,6 @@ pub fn read_pam(data: &[u8]) -> Result<Raster> {
     ))
 }
 
-/// Writes a PAM file of up to four unsigned channels of up to 16 bits.
 pub fn write_pam(r: &Raster) -> Result<Vec<u8>> {
     let first = r.uniform("PAM output")?;
     let n = r.image.components.len();

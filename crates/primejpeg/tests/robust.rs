@@ -94,7 +94,6 @@ fn samples() -> Vec<Sample> {
         ),
         ("bmp", file("bmp", plain), Box::new(raster(io::bmp::read))),
         ("bmp rle", bmp_rle(), Box::new(raster(io::bmp::read))),
-        ("tga", file("tga", plain), Box::new(raster(io::tga::read))),
         (
             "pam",
             file("pam", plain),

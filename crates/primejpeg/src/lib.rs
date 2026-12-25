@@ -1,71 +1,3 @@
-//! JPEG 2000 (ISO/IEC 15444-1, -2) and HTJ2K (ISO/IEC 15444-15) codec.
-//!
-//! [`Document::parse`] reads a raw codestream or a JP2/JPX file; [`Document::decode`] and
-//! [`Document::render`] return samples; [`encode::encode`] writes codestreams.
-//!
-//! # Decoding
-//!
-//! ```no_run
-//! use primejpeg::Document;
-//!
-//! let data = std::fs::read("picture.jp2")?;
-//! let doc = Document::parse(&data)?;
-//! let image = doc.decode(&data)?;
-//! # Ok::<(), Box<dyn std::error::Error>>(())
-//! ```
-//!
-//! [`Document::parse`] skips damage it can decode around; [`Document::parse_strict`] fails on
-//! any.
-//!
-//! # Part of a picture
-//!
-//! [`api`] is the interface the C, Python, Node.js and WebAssembly bindings are built on. A
-//! [`api::View`] says what to decode and an [`api::Output`] how the samples are laid out;
-//! [`Document::pixels`] returns them as bytes.
-//!
-//! ```no_run
-//! use primejpeg::Document;
-//! use primejpeg::api::{Output, Region, View};
-//!
-//! let data = std::fs::read("picture.jp2")?;
-//! let doc = Document::parse(&data)?;
-//! let view = View {
-//!     reduce: 1, // half size
-//!     region: Some(Region { x: 0, y: 0, width: 1024, height: 1024 }),
-//!     ..View::default()
-//! };
-//! let out = Output { components: None, bits: 8, interleaved: true, colour: false };
-//! let pixels = doc.pixels(&data, &view, &out)?;
-//! println!("{} x {}, {} channels", pixels.width, pixels.height, pixels.channels);
-//! # Ok::<(), Box<dyn std::error::Error>>(())
-//! ```
-//!
-//! # Encoding
-//!
-//! ```
-//! use primejpeg::Document;
-//! use primejpeg::api::{EncodeSettings, Output, View, encode_image, image_from_samples};
-//!
-//! // 8-bit RGB, interleaved, one `i32` per sample.
-//! let samples: Vec<i32> = (0..64 * 64 * 3).map(|i| i % 256).collect();
-//! let image = image_from_samples(64, 64, 3, 8, false, true, &samples)?;
-//! let settings = EncodeSettings { lossless: true, ..EncodeSettings::default() };
-//! let bytes = encode_image(&image, &settings)?;
-//!
-//! let doc = Document::parse(&bytes)?;
-//! let out = Output { components: None, bits: 8, interleaved: true, colour: false };
-//! let pixels = doc.pixels(&bytes, &View::default(), &out)?;
-//! assert!(pixels.data.iter().zip(&samples).all(|(&a, &b)| a as i32 == b));
-//! # Ok::<(), Box<dyn std::error::Error>>(())
-//! ```
-//!
-//! # Threads and memory
-//!
-//! Work runs on a shared pool of one thread per core. [`set_threads`] sizes it,
-//! [`with_threads`] runs one call on a given number, and [`set_memory_limit`] caps what a
-//! single decode may allocate.
-
-#![warn(missing_docs)]
 #![cfg_attr(not(test), warn(clippy::print_stdout, clippy::print_stderr))]
 
 pub mod api;
@@ -91,18 +23,14 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 static THREADS: AtomicUsize = AtomicUsize::new(usize::MAX);
 static MEMORY: AtomicU64 = AtomicU64::new(u64::MAX);
 
-/// Sets the worker thread count of the shared pool; 0 means one per core.
-/// Only effective before the first parallel call; otherwise `PRIMEJPEG_THREADS` is read.
 pub fn set_threads(n: usize) {
     THREADS.store(n, Ordering::Relaxed);
 }
 
-/// Caps the bytes a single decode, render or write stage may allocate.
 pub fn set_memory_limit(bytes: u64) {
     MEMORY.store(bytes, Ordering::Relaxed);
 }
 
-/// The machine's memory, where it is known.
 fn ram() -> Option<u64> {
     static RAM: OnceLock<Option<u64>> = OnceLock::new();
     *RAM.get_or_init(installed)
@@ -178,9 +106,6 @@ fn installed() -> Option<u64> {
     None
 }
 
-/// [`reserve`] for working structures sized by a header rather than by the data: they must
-/// also fit in half the machine's memory, where it is known, so that a few bytes declaring a
-/// vast picture are refused instead of exhausting it.
 pub(crate) fn reserve_bounded(bytes: u64) -> Result<()> {
     match ram() {
         Some(ram) if bytes > ram / 2 => Err(Error::Memory { bytes }),
@@ -188,9 +113,6 @@ pub(crate) fn reserve_bounded(bytes: u64) -> Result<()> {
     }
 }
 
-/// [`reserve_bounded`] for memory that is taken later and in many pieces. The allocator is
-/// asked only for an amount a machine may well not have: asking for less would tell
-/// nothing, and changes how it then serves the pieces themselves.
 pub(crate) fn reserve_later(bytes: u64) -> Result<()> {
     const ASKED: u64 = 64 << 20;
     match bytes {
@@ -210,21 +132,14 @@ pub(crate) fn reserve(bytes: u64) -> Result<()> {
     }
 }
 
-/// Where decoding and encoding run their parallel work.
 #[derive(Debug, Clone, Copy)]
 pub enum Threads<'a> {
-    /// The shared pool, sized by [`set_threads`] or `PRIMEJPEG_THREADS`; a call made from
-    /// inside a caller's pool stays in that pool.
     Shared,
-    /// A pool of this many workers, kept per calling thread.
     Count(usize),
-    /// The caller's pool; no pool of ours is started.
     Pool(&'a rayon::ThreadPool),
-    /// The calling thread alone; no thread is started.
     Serial,
 }
 
-/// Runs `f`, which may decode or encode, with its parallel work on `threads`.
 pub fn with_threads<R: Send>(threads: Threads, f: impl FnOnce() -> R + Send) -> R {
     match threads {
         Threads::Shared => f(),
@@ -234,8 +149,6 @@ pub fn with_threads<R: Send>(threads: Threads, f: impl FnOnce() -> R + Send) -> 
     }
 }
 
-/// Stack of a pool thread. A decode uses a few tens of kilobytes of it; under 2 MB, a
-/// kernel that backs memory with huge pages has none to give a stack.
 const STACK: usize = 1 << 20;
 
 thread_local! {
@@ -288,8 +201,6 @@ type Spawn = Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
 
 static SPAWN: OnceLock<Spawn> = OnceLock::new();
 
-/// Starts each worker of the shared pool through `spawn`, which must run the job it is given on
-/// a thread it owns until the job returns; only effective before the first parallel call.
 pub fn set_spawner(spawn: impl Fn(Box<dyn FnOnce() + Send>) + Send + Sync + 'static) {
     let _ = SPAWN.set(Box::new(spawn));
 }
@@ -422,8 +333,6 @@ pub(crate) fn parallel<R: Send>(f: impl FnOnce() -> R + Send) -> R {
 
 type Unstarted = std::sync::Arc<std::sync::Mutex<Vec<rayon::ThreadBuilder>>>;
 
-/// Starts pool thread `t`, which starts up to `fan` of the `rest` before it runs: the
-/// threads of a pool then come up in the time a few take, not all of them one by one.
 fn start(t: rayon::ThreadBuilder, rest: Unstarted, fan: usize) -> std::io::Result<()> {
     let mut b = std::thread::Builder::new();
     if let Some(name) = t.name() {
@@ -444,10 +353,6 @@ fn start(t: rayon::ThreadBuilder, rest: Unstarted, fan: usize) -> std::io::Resul
     b.spawn(run).map(drop)
 }
 
-/// A spawn handler for a pool of `n` threads that starts only the first of them itself.
-/// That one starts one more before it runs and each of the others two, so the pool runs
-/// its first job two thread starts after it is built, and the rest come up while that job
-/// gets through whatever it does alone before it shares work out.
 fn relay(n: usize) -> impl FnMut(rayon::ThreadBuilder) -> std::io::Result<()> {
     let mut held = Vec::with_capacity(n);
     move |t| {
@@ -468,24 +373,16 @@ pub use jp2::{Jp2, Stream};
 pub use rayon;
 pub use render::{Rendered, Space};
 
-/// A parsed raw codestream or JP2/JPX file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Document {
-    /// File format boxes, or `None` for a raw codestream.
     pub jp2: Option<Jp2>,
-    /// The first codestream of the first compositing layer.
     pub codestream: Codestream,
-    /// Byte offset of the codestream in the file when it is stored contiguously.
     pub codestream_offset: usize,
-    /// The codestream joined from fragments when it is not stored contiguously.
     pub assembled: Option<Vec<u8>>,
 }
 
 static LINK_DIRS: std::sync::RwLock<Option<Vec<std::path::PathBuf>>> = std::sync::RwLock::new(None);
 
-/// Directories whose files linked codestream fragments may be read from; none by default, so a
-/// file cannot make the decoder read anything else. `PRIMEJPEG_LINK_DIRS` (paths separated as in
-/// `PATH`) sets them where this is never called.
 pub fn set_link_dirs(dirs: Vec<std::path::PathBuf>) {
     let dirs = dirs
         .into_iter()
@@ -514,9 +411,6 @@ fn link_dirs() -> Vec<std::path::PathBuf> {
     from_env
 }
 
-/// `len` bytes at `off` of the local file a fragment URL names, if it lies in an allowed
-/// directory: `file:///absolute/path`, or a relative path (`file:///./name` or `name`) inside one of
-/// the directories.
 fn linked_bytes(url: &str, off: u64, len: u64) -> Result<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
     let refused = |why: &str| Error::Unsupported {
@@ -599,23 +493,18 @@ pub(crate) fn stream_bytes<'a>(file: &'a [u8], jp2: &Jp2, index: usize) -> Resul
 type ParseCodestream = fn(&[u8], bool) -> Result<Codestream>;
 
 impl Document {
-    /// Parses a raw codestream, or a JP2/JPX file and its first codestream; decoding skips damage.
     pub fn parse(data: &[u8]) -> Result<Document> {
         Self::parse_with(data, false, Codestream::parse_with)
     }
 
-    /// Parses the main header only; [`Document::walk_view`] then finds the tile-parts of a view.
     pub fn parse_main_header(data: &[u8]) -> Result<Document> {
         Self::parse_with(data, false, Codestream::parse_main_header)
     }
 
-    /// Parses a file for decoding that fails on any damage.
     pub fn parse_strict(data: &[u8]) -> Result<Document> {
         Self::parse_with(data, true, Codestream::parse_with)
     }
 
-    /// Parses a JPX file for its compositing layer `layer`, which the document then renders
-    /// as it renders a file's first; layer 0 of any other file is the file.
     pub fn parse_layer(data: &[u8], layer: usize) -> Result<Document> {
         if !jp2::is_jp2(data) {
             return match layer {
@@ -649,8 +538,6 @@ impl Document {
         Self::with_file(data, file, false, Codestream::parse_with)
     }
 
-    /// Codestream `index` of a JP2-family file, as a raw codestream: its components without
-    /// the file's colour, palette or channel boxes.
     pub fn parse_codestream(data: &[u8], index: usize) -> Result<Document> {
         if !jp2::is_jp2(data) {
             return match index {
@@ -713,8 +600,6 @@ impl Document {
         }
     }
 
-    /// This document as if its codestream ended after `bytes` bytes, the way a decoder sees a
-    /// stream cut at a rate: everything past the cut is dropped as damage.
     pub fn truncated(&self, file: &[u8], bytes: usize) -> Result<Document> {
         let data = self.codestream_bytes(file);
         let cut = data[..bytes.min(data.len())].to_vec();
@@ -726,7 +611,6 @@ impl Document {
         })
     }
 
-    /// Damage a decode of this file skips: bad tile-parts, then bad packets and tiles.
     pub fn warnings(&self, file: &[u8]) -> Vec<Error> {
         let cs = &self.codestream;
         let data = self.codestream_bytes(file);
@@ -743,7 +627,6 @@ impl Document {
         out
     }
 
-    /// Codestream bytes of `file`, the buffer this document was parsed from.
     pub fn codestream_bytes<'a>(&'a self, file: &'a [u8]) -> &'a [u8] {
         match &self.assembled {
             Some(v) => v,

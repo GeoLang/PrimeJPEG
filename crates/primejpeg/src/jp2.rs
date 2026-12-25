@@ -1,12 +1,9 @@
-//! JP2 and JPX file format boxes (ISO/IEC 15444-1 Annex I, 15444-2 Annex M).
-
 use std::ops::Range;
 use std::sync::Arc;
 
 use crate::error::{Error, Result};
 use crate::reader::Reader;
 
-/// JPEG 2000 signature box that starts every JP2 family file.
 pub const SIGNATURE: [u8; 12] = [
     0, 0, 0, 0x0C, b'j', b'P', b' ', b' ', 0x0D, 0x0A, 0x87, 0x0A,
 ];
@@ -16,21 +13,15 @@ const SUPERBOXES: [&[u8; 4]; 14] = [
     b"comp", b"jclx", b"j2cx", b"grp ",
 ];
 
-/// A box with its byte position in the file and its parsed sub-boxes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JBox {
-    /// Box type (TBox).
     pub kind: [u8; 4],
-    /// File offset of the box header.
     pub offset: usize,
-    /// File range of the box contents.
     pub payload: Range<usize>,
-    /// Sub-boxes when this is a superbox.
     pub children: Vec<JBox>,
 }
 
 impl JBox {
-    /// Box type as text, with non-printable bytes shown as `?`.
     pub fn kind_str(&self) -> String {
         self.kind
             .iter()
@@ -44,71 +35,45 @@ impl JBox {
             .collect()
     }
 
-    /// First direct sub-box of type `kind`.
     pub fn find<'b>(&'b self, kind: &[u8; 4]) -> Option<&'b JBox> {
         self.children.iter().find(|b| &b.kind == kind)
     }
 }
 
-/// Image header box (`ihdr`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageHeader {
-    /// Image height.
     pub height: u32,
-    /// Image width.
     pub width: u32,
-    /// Number of components.
     pub components: u16,
-    /// Bit depth byte: precision minus one, high bit for signed; 255 when per component (`bpcc`).
     pub bits: u8,
-    /// Compression type; 7 for JPEG 2000.
     pub compression: u8,
-    /// Colour space is not known (UnkC).
     pub colourspace_unknown: bool,
-    /// File contains intellectual property rights data (IPR).
     pub ipr: bool,
 }
 
-/// Colour specification box (`colr`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Colour {
-    /// Method 1: enumerated colour space.
     Enumerated {
-        /// Precedence (PREC).
         precedence: u8,
-        /// Colour space approximation (APPROX).
         approx: u8,
-        /// Enumerated colour space (EnumCS).
         space: u32,
-        /// File range of extra parameters, such as CIELab ranges.
         params: Range<usize>,
     },
-    /// Methods 2 and 3: ICC profile.
     Icc {
-        /// Specification method (METH).
         method: u8,
-        /// Precedence (PREC).
         precedence: u8,
-        /// Colour space approximation (APPROX).
         approx: u8,
-        /// File range of the ICC profile.
         profile: Range<usize>,
     },
-    /// Any other specification method.
     Other {
-        /// Specification method (METH).
         method: u8,
-        /// Precedence (PREC).
         precedence: u8,
-        /// Colour space approximation (APPROX).
         approx: u8,
-        /// File range of the method-specific data.
         body: Range<usize>,
     },
 }
 
 impl Colour {
-    /// Precedence as the signed value the standard defines.
     pub fn precedence(&self) -> i8 {
         match self {
             Colour::Enumerated { precedence, .. }
@@ -118,12 +83,9 @@ impl Colour {
     }
 }
 
-/// Component bit depth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Depth {
-    /// Precision in bits.
     pub bits: u8,
-    /// Samples are two's complement.
     pub signed: bool,
 }
 
@@ -136,56 +98,37 @@ impl Depth {
     }
 }
 
-/// Palette box (`pclr`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Palette {
-    /// Number of entries.
     pub entries: u16,
-    /// Depth of each generated column.
     pub columns: Vec<Depth>,
-    /// Entries, one row per palette index.
     pub values: Vec<Vec<i32>>,
 }
 
-/// Component mapping entry (`cmap`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mapping {
-    /// Codestream component.
     pub component: u16,
-    /// Palette column, or `None` for direct use.
     pub palette_column: Option<u8>,
 }
 
-/// Channel type (Typ) in a channel definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelKind {
-    /// Colour channel.
     Colour,
-    /// Opacity.
     Opacity,
-    /// Premultiplied opacity.
     PremultipliedOpacity,
-    /// Unspecified or reserved type value.
     Unspecified(u16),
 }
 
-/// Channel definition entry (`cdef`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChannelDef {
-    /// Channel index (Cn).
     pub channel: u16,
-    /// Channel type.
     pub kind: ChannelKind,
-    /// Associated colour (Asoc): 0 for the whole image, 65535 for none.
     pub association: u16,
 }
 
-/// Capture or display resolution (`resc`, `resd`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Resolution {
-    /// Vertical numerator, denominator and power of ten, in samples per metre.
     pub vertical: (u16, u16, i8),
-    /// Horizontal numerator, denominator and power of ten, in samples per metre.
     pub horizontal: (u16, u16, i8),
 }
 
@@ -208,7 +151,6 @@ fn fraction(v: f64) -> (u16, u16, i8) {
 }
 
 impl Resolution {
-    /// Closest box values for horizontal and vertical samples per metre.
     pub fn from_per_metre(h: f64, v: f64) -> Resolution {
         Resolution {
             vertical: fraction(v),
@@ -216,7 +158,6 @@ impl Resolution {
         }
     }
 
-    /// Horizontal and vertical samples per metre.
     pub fn per_metre(&self) -> (f64, f64) {
         let f = |(n, d, e): (u16, u16, i8)| {
             if d == 0 {
@@ -229,20 +170,13 @@ impl Resolution {
     }
 }
 
-/// How a channel's reconstructed integers are read as numbers (JPX `pxfm`, T.801 Table M.35bis).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PixelFormat {
-    /// Two's complement integers, as without the box.
     Integer,
-    /// Mantissa of a float whose exponent is another channel.
     Mantissa,
-    /// Exponent shared by the mantissa channels it is associated with.
     Exponent,
-    /// Fixed point with this many fractional bits.
     Fixed(u16),
-    /// Sign, exponent and this many mantissa bits, as in ISO/IEC/IEEE 60559.
     Float(u16),
-    /// A value the standard reserves.
     Reserved(u16),
 }
 
@@ -259,42 +193,29 @@ impl PixelFormat {
     }
 }
 
-/// Opacity type of a JPX `opct` box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opacity {
-    /// The last channel is opacity.
     LastChannel,
-    /// The last channel is premultiplied opacity.
     Premultiplied,
-    /// Opacity by chroma key.
     ChromaKey,
 }
 
-/// Codestream registration entry (`creg`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Registration {
-    /// Codestream index.
     pub codestream: u16,
-    /// Horizontal and vertical scale (XR, YR).
     pub scale: (u8, u8),
-    /// Horizontal and vertical offset (XO, YO).
     pub offset: (u8, u8),
 }
 
-/// Codestreams on the registration grid of a layer (`creg`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registrations {
-    /// Grid size (XS, YS).
     pub grid: (u16, u16),
     entries: Arc<[Registration]>,
-    /// First codestream index that a repetition of the layer moves.
     moved_from: u16,
-    /// What it adds to that index and those after it.
     moved_by: u16,
 }
 
 impl Registrations {
-    /// Codestreams `entries` on a grid of size `grid`.
     pub fn new(grid: (u16, u16), entries: Vec<Registration>) -> Registrations {
         Registrations {
             grid,
@@ -304,12 +225,10 @@ impl Registrations {
         }
     }
 
-    /// Whether no codestream is registered.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    /// The registered codestreams in file order.
     pub fn iter(&self) -> impl Iterator<Item = Registration> + '_ {
         self.entries.iter().map(|&entry| match entry.codestream {
             c if c >= self.moved_from => Registration {
@@ -321,40 +240,26 @@ impl Registrations {
     }
 }
 
-/// Per-codestream header boxes (`jpch`, or `jp2h` for the first).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CodestreamHeader {
-    /// Image header.
     pub image: Option<ImageHeader>,
-    /// Bits per component (`bpcc`).
     pub depths: Arc<[Depth]>,
-    /// Palette.
     pub palette: Option<Arc<Palette>>,
-    /// Component mapping.
     pub mapping: Option<Arc<[Mapping]>>,
 }
 
-/// Compositing layer header (`jplh`, or `jp2h` for the first).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Layer {
-    /// Colour specifications.
     pub colours: Arc<[Colour]>,
-    /// Channel definitions.
     pub channels: Option<Arc<[ChannelDef]>>,
-    /// Opacity type.
     pub opacity: Option<Opacity>,
-    /// Pixel formats by channel index (`pxfm`).
     pub formats: Option<Arc<[(u16, PixelFormat)]>>,
-    /// Registration grid and the codestreams placed on it.
     pub registration: Option<Registrations>,
-    /// Capture resolution.
     pub capture: Option<Resolution>,
-    /// Default display resolution.
     pub display: Option<Resolution>,
 }
 
 impl Layer {
-    /// Codestreams composed in this layer; `index` when there is no registration.
     pub fn codestreams(&self, index: usize) -> Vec<u16> {
         match &self.registration {
             Some(r) if !r.is_empty() => r.iter().map(|r| r.codestream).collect(),
@@ -363,76 +268,41 @@ impl Layer {
     }
 }
 
-/// Where a codestream is stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stream {
-    /// One contiguous codestream box; the range is its contents.
     Box(Range<usize>),
-    /// Fragments in this file, in order.
     Fragments(Vec<Range<usize>>),
-    /// Fragments of which some lie in other files: each a URL (`None` for this file), offset
-    /// and length.
     External(Vec<(Option<Arc<str>>, u64, u64)>),
 }
 
-/// Reader requirements box (`rreq`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Requirements {
-    /// Standard feature numbers.
     pub standard: Vec<u16>,
-    /// Vendor feature UUIDs.
     pub vendor: Vec<[u8; 16]>,
 }
 
-/// Metadata box.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Meta {
-    /// XML box (`xml `).
     Xml(String),
-    /// UUID box.
-    Uuid {
-        /// Identifier.
-        id: [u8; 16],
-        /// File range of the data after the identifier.
-        data: Range<usize>,
-    },
-    /// UUID info box (`uinf`).
-    UuidInfo {
-        /// UUID list (`ulst`).
-        ids: Vec<[u8; 16]>,
-        /// Data entry URL (`url `).
-        url: String,
-    },
-    /// Label box (`lbl `).
+    Uuid { id: [u8; 16], data: Range<usize> },
+    UuidInfo { ids: Vec<[u8; 16]>, url: String },
     Label(String),
-    /// Number list box (`nlst`).
     Numbers(Vec<u32>),
-    /// Association box (`asoc`).
     Association(Vec<Meta>),
-    /// ROI description box (`roid`).
     Regions(Vec<RegionDesc>),
 }
 
-/// One region of a JPX ROI description box (`roid`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RegionDesc {
-    /// The codestream codes this region with priority (Ri).
     pub coded: bool,
-    /// Region type (Rtyp): 0 rectangle, 1 ellipse, others refinements.
     pub kind: u8,
-    /// Coding priority, 0 to 255 (Rcp).
     pub priority: u8,
-    /// Rectangle corner or ellipse centre.
     pub x: u32,
-    /// Rectangle corner or ellipse centre.
     pub y: u32,
-    /// Rectangle size or ellipse radii.
     pub width: u32,
-    /// Rectangle size or ellipse radii.
     pub height: u32,
 }
 
-/// A box of `kind` around `body`.
 fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
     out.extend(kind);
@@ -440,18 +310,14 @@ fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A label box (`lbl `).
 pub fn label_box(text: &str) -> Vec<u8> {
     boxed(b"lbl ", text.as_bytes())
 }
 
-/// An XML box (`xml `).
 pub fn xml_box(text: &str) -> Vec<u8> {
     boxed(b"xml ", text.as_bytes())
 }
 
-/// A number list box (`nlst`): 0 for the rendered result, `1 << 24 | n` for codestream n,
-/// `2 << 24 | n` for compositing layer n.
 pub fn numbers_box(numbers: &[u32]) -> Vec<u8> {
     boxed(
         b"nlst",
@@ -462,7 +328,6 @@ pub fn numbers_box(numbers: &[u32]) -> Vec<u8> {
     )
 }
 
-/// An ROI description box (`roid`).
 pub fn regions_box(regions: &[RegionDesc]) -> Vec<u8> {
     let mut body = vec![regions.len() as u8];
     for r in regions {
@@ -474,63 +339,40 @@ pub fn regions_box(regions: &[RegionDesc]) -> Vec<u8> {
     boxed(b"roid", &body)
 }
 
-/// An association box (`asoc`) of the boxes given, the first being what the rest describe.
 pub fn association_box(children: &[Vec<u8>]) -> Vec<u8> {
     boxed(b"asoc", &children.concat())
 }
 
-/// A parsed JP2 or JPX file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Jp2 {
-    /// File type brand (BR).
     pub brand: [u8; 4],
-    /// Minor version (MinV).
     pub minor_version: u32,
-    /// Compatibility list (CLi).
     pub compatible: Vec<[u8; 4]>,
-    /// Top-level box tree.
     pub boxes: Vec<JBox>,
-    /// Image header of the first codestream.
     pub header: Option<ImageHeader>,
-    /// Colour specifications of the JP2 header.
     pub colours: Arc<[Colour]>,
-    /// Reader requirements.
     pub requirements: Option<Requirements>,
-    /// Codestreams in file order.
     pub codestreams: Vec<Stream>,
-    /// Header boxes of each codestream.
     pub codestream_headers: Vec<CodestreamHeader>,
-    /// Compositing layers; at least one.
     pub layers: Vec<Layer>,
-    /// Top-level metadata boxes.
     pub metadata: Vec<Meta>,
-    /// Compositing Layer Extensions boxes, whose layers follow the top-level ones in `layers`.
     pub containers: Vec<Container>,
 }
 
-/// A Compositing Layer Extensions box (`jclx`, T.801 M.11.21): base compositing layers in
-/// groups, repeated with later codestreams, and the presentation threads that show them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Container {
-    /// The first compositing layer it defines.
     pub first_layer: usize,
-    /// Each group's first base layer and count of them, in one repetition.
     pub groups: Vec<(usize, usize)>,
-    /// Repetitions of the base layers.
     pub repeats: usize,
-    /// The instruction sets of each presentation thread, one thread a group.
     pub threads: Vec<Vec<JBox>>,
-    /// When its threads start, in milliseconds from the first frame of the composition.
     pub life_start: u32,
 }
 
 impl Container {
-    /// Base layers in one repetition.
     pub fn width(&self) -> usize {
         self.groups.iter().map(|g| g.1).sum()
     }
 
-    /// Compositing layer `i` of group `g`, counting through the repetitions.
     pub fn layer(&self, g: usize, i: usize) -> Option<usize> {
         let &(first, n) = self.groups.get(g)?;
         let (r, j) = (i / n.max(1), i % n.max(1));
@@ -538,7 +380,6 @@ impl Container {
     }
 }
 
-/// Whether `data` starts with the JP2 signature box.
 pub fn is_jp2(data: &[u8]) -> bool {
     data.starts_with(&SIGNATURE)
 }
@@ -802,7 +643,6 @@ fn metadata(data: &[u8], boxes: &[JBox]) -> Vec<Meta> {
     boxes.iter().filter_map(|b| meta_item(data, b)).collect()
 }
 
-/// The metadata box `b`, if it is one.
 fn meta_item(data: &[u8], b: &JBox) -> Option<Meta> {
     let body = &data[b.payload.clone()];
     Some(match &b.kind {
@@ -858,7 +698,6 @@ fn meta_item(data: &[u8], b: &JBox) -> Option<Meta> {
     })
 }
 
-/// The box of `m`, or `None` for UUID boxes, whose data stay in their file.
 pub fn meta_box(m: &Meta) -> Option<Vec<u8>> {
     Some(match m {
         Meta::Xml(t) => xml_box(t),
@@ -872,21 +711,13 @@ pub fn meta_box(m: &Meta) -> Option<Vec<u8>> {
     })
 }
 
-/// A change to the top-level metadata boxes of a JP2 family file, numbered as
-/// [`Jp2::metadata`] lists them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MetaEdit {
-    /// Takes box `n` out.
     Remove(usize),
-    /// Puts a box in place of box `n`.
     Replace(usize, Vec<u8>),
-    /// Puts a box in.
     Add(Vec<u8>),
 }
 
-/// `file` with `edits` made. Boxes taken out become free boxes of the same size and boxes put
-/// in go at the end, so every byte position the file records (fragment tables, indexes) still
-/// holds.
 pub fn edit_metadata(file: &[u8], edits: &[MetaEdit]) -> Result<Vec<u8>> {
     let f = Jp2::parse(file)?;
     let meta: Vec<&JBox> = f
@@ -1028,7 +859,6 @@ fn fragments(data: &[u8], ftbl: &JBox, urls: &[Arc<str>]) -> Result<Stream> {
 }
 
 impl Jp2 {
-    /// Parses the box tree and the boxes needed to locate and render codestreams.
     pub fn parse(data: &[u8]) -> Result<Jp2> {
         if !is_jp2(data) {
             return Err(Error::invalid("JP2 file", "signature box missing"));
@@ -1128,11 +958,8 @@ impl Jp2 {
     }
 }
 
-/// Most layers and codestream headers Compositing Layer Extensions boxes may define.
 const MAX_REPEATED: usize = 1 << 22;
 
-/// Reads the Compositing Layer Extensions boxes, adding the codestream headers and layers they
-/// define, with codestream registrations remapped for each repetition (T.801 M.11.21).
 fn extensions(
     data: &[u8],
     boxes: &[JBox],
@@ -1239,7 +1066,6 @@ fn extensions(
     Ok(out)
 }
 
-/// Name of an enumerated colour space (EnumCS).
 pub fn colour_space_name(space: u32) -> &'static str {
     match space {
         0 => "bi-level",
@@ -1267,8 +1093,6 @@ pub fn colour_space_name(space: u32) -> &'static str {
     }
 }
 
-/// Whether an ICC profile is one JP2 allows: grey or three-component matrix based, input or
-/// display class, connecting through XYZ.
 pub fn restricted_icc(p: &[u8]) -> bool {
     let tag = |s: &[u8; 4]| crate::render::icc_tag(p, s).is_some();
     let class = p.get(12..16).is_some_and(|c| c == b"scnr" || c == b"mntr");
@@ -1282,8 +1106,6 @@ pub fn restricted_icc(p: &[u8]) -> bool {
     class && tags && p.get(20..24) == Some(b"XYZ ")
 }
 
-/// The enumerated colour space of a name as [`colour_space_name`] gives it, without case, spaces
-/// or brackets (`ycbcr2`, `romm-rgb`, `sLUM`), or of its number.
 pub fn colour_space_from_name(name: &str) -> Option<u32> {
     let key = |s: &str| {
         s.chars()
@@ -1303,10 +1125,6 @@ pub fn colour_space_from_name(name: &str) -> Option<u32> {
     })
 }
 
-/// A restricted ICC profile (T.800 Annex I) for grey or, given the chromaticities of the red,
-/// green and blue primaries and of the white their equal mix makes, for RGB. The tone curve maps
-/// a sample V to light `((V + beta) / (1 + beta))^gamma`, with a straight segment from black that
-/// meets it as a tangent; sRGB has gamma 2.4 and beta 0.055, and beta 0 is a pure power.
 pub fn gamma_profile(gamma: f64, beta: f64, primaries: Option<([f64; 6], [f64; 2])>) -> Vec<u8> {
     let s15 = |v: f64| ((v * 65536.0).round() as i32).to_be_bytes();
     let xyz = |v: [f64; 3]| {

@@ -1,6 +1,3 @@
-//! The context VLC tables of T.814 Annex C, for the first row of quads and for the rows after it.
-//! `scripts/gen-ht-tables.py` writes this file from a transcription of the annex.
-
 pub const VLC0: [[u8; 7]; 444] = [
     [0, 0x1, 0x0, 0x0, 0x0, 0x06, 4],
     [0, 0x1, 0x1, 0x1, 0x1, 0x3F, 7],

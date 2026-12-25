@@ -1,20 +1,12 @@
-//! Interleaved source rows to level-shifted, colour-transformed component rows in one pass.
-
 use super::ICT;
 
-/// The component transform applied to each pixel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Colour {
-    /// Each sample on its own, as an integer or, where `float` says so, as `f32` bits.
     Plain([bool; 3]),
-    /// The reversible transform, integers.
     Rct,
-    /// The irreversible transform, `f32` bits.
     Ict,
 }
 
-/// Splits `src`, pixels of `n` samples of `b` bytes stored unsigned and big-endian, into one
-/// row run per component in `out`, level shifted by `shift` and transformed as `colour` says.
 pub(super) fn split(
     src: &[u8],
     (n, b): (usize, usize),
@@ -41,7 +33,6 @@ pub(super) fn split(
     );
 }
 
-/// [`split`] one pixel at a time from pixel `at` on.
 #[inline(always)]
 fn plain(
     src: &[u8],
@@ -64,7 +55,6 @@ fn plain(
     }
 }
 
-/// One pixel's component values, as integers or `f32` bits.
 #[inline(always)]
 fn transform([r, g, b]: [i32; 3], colour: Colour) -> [i32; 3] {
     let f = |v: f32| v.to_bits() as i32;
@@ -86,7 +76,6 @@ mod pack {
     use super::{Colour, ICT};
     use std::arch::x86_64::*;
 
-    /// Byte `k` of each of 8 pixels of 3 bytes from the low and high halves of 24 bytes.
     const PICK: [[[i8; 16]; 2]; 3] = {
         let mut m = [[[-1i8; 16]; 2]; 3];
         let mut k = 0;
@@ -106,7 +95,6 @@ mod pack {
         m
     };
 
-    /// [`super::split`] for 8-bit samples over whole runs of 8 pixels; returns the pixels done.
     #[target_feature(enable = "avx2")]
     pub(super) fn split8(
         src: &[u8],
@@ -200,14 +188,11 @@ mod pack {
     }
 }
 
-/// The loops of the x86 module for Arm's vector unit, whose loads take pixels of three bytes
-/// apart by themselves.
 #[cfg(target_arch = "aarch64")]
 mod pack {
     use super::{Colour, ICT};
     use std::arch::aarch64::*;
 
-    /// The 16 bytes `v` as four runs of four 32-bit values, each less `shift`.
     #[inline]
     #[target_feature(enable = "neon")]
     fn fours(v: uint8x16_t, shift: i32) -> [int32x4_t; 4] {
@@ -227,8 +212,6 @@ mod pack {
         vreinterpretq_s32_f32(vcvtq_f32_s32(v))
     }
 
-    /// [`super::split`] for 8-bit samples over whole runs of 16 pixels; returns the pixels
-    /// done.
     #[target_feature(enable = "neon")]
     pub(super) fn split8(
         src: &[u8],

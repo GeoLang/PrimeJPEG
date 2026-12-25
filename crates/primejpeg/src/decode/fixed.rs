@@ -1,11 +1,3 @@
-//! Irreversible (9/7, and the irreversible 5/3 of Part 2) synthesis in 16-bit fixed point.
-//!
-//! Samples are whole multiples of one over [`UNIT`], and bands come with the synthesis
-//! scaling already in them, as [`Bands::scaled`](super::dwt::Bands::scaled) has it. Sums
-//! saturate rather than wrap. A high sample between its second and fourth steps is up to
-//! 4.2 times what the level puts out, so a level that puts out the nominal range of 8-bit
-//! samples uses a little over half of what 16 bits hold.
-
 use super::dwt::{ALPHA, BETA, DELTA, Fast, GAMMA, K, Op, vlift, vrow};
 use super::geom::Band;
 use super::image::BlockDecode;
@@ -16,29 +8,20 @@ use std::arch::wasm32::*;
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
 
-/// A 9/7 sample in 16 bits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct Fix(pub i16);
 
-/// A sample of the irreversible 5/3 kernel (steps of a quarter and a half, no scaling) in the
-/// 16 bits and units of [`Fix`]. Its levels keep samples within the range of the picture, so
-/// every level is lifted in fixed point.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct Fix53(pub i16);
 
-/// Fixed samples to one level of the samples coded.
 pub(crate) const UNIT: u32 = 32;
 
-/// Deepest samples that leave room for the unit.
 pub(crate) const DEPTH: u8 = 8;
 
-/// Levels that are lifted in fixed point, counted from the last. They hold fifteen
-/// sixteenths of the samples; each one more adds its rounding to every level after it.
 pub(crate) const LEVELS: usize = 2;
 
-/// `b` with the scaling of synthesis and the unit in its step.
 pub(super) fn fold(b: BlockDecode, band: &Band) -> BlockDecode {
     let mut b = super::image::folded::<Fix>(b, band);
     b.delta *= UNIT as f64;
@@ -49,9 +32,6 @@ pub(crate) const fn q15(x: f64) -> i16 {
     (x * 32768.0 + if x < 0.0 { -0.5 } else { 0.5 }) as i16
 }
 
-/// What each lifting step multiplies by, in units of 2^-15: the neighbour sum in the first
-/// two, the sum of the halved neighbours in the third, and in the last the sum again, which
-/// is added whole as well.
 const STEP: [i16; 4] = [
     q15(-DELTA),
     q15(-GAMMA),
@@ -59,68 +39,37 @@ const STEP: [i16; 4] = [
     q15(-ALPHA - 1.0),
 ];
 
-/// What a low row gains on its way up a level, less one.
 const GAIN: i16 = q15(K * K - 1.0);
 
-/// `a * c / 2^15`, rounded half up.
 #[inline(always)]
 pub(crate) fn mulhrs(a: i16, c: i16) -> i16 {
     ((((a as i32 * c as i32) >> 14) + 1) >> 1) as i16
 }
 
-/// The lifting steps of a kernel on 16-bit samples: each adds to a sample what it takes
-/// from the sample's two neighbours, which is nothing where both are zero.
 pub(crate) trait Steps {
-    /// Step `s` of one sample from its two neighbours.
     fn one(s: usize, x: i16, a: i16, b: i16) -> i16;
 
-    /// What step `S` takes from two neighbours, 16 samples a vector.
-    ///
-    /// # Safety
-    /// AVX2 is there.
     #[cfg(target_arch = "x86_64")]
     unsafe fn near<const S: usize>(a: __m256i, b: __m256i) -> __m256i;
 
-    /// Samples `x` after step `S` took `t`; `x` itself where `t` is zero.
-    ///
-    /// # Safety
-    /// AVX2 is there.
     #[cfg(target_arch = "x86_64")]
     unsafe fn lifted<const S: usize>(x: __m256i, t: __m256i) -> __m256i;
 
-    /// [`Steps::near`] without AVX2, 8 samples a vector.
-    ///
-    /// # Safety
-    /// SSE4.1 is there.
     #[cfg(target_arch = "x86_64")]
     unsafe fn near128<const S: usize>(a: __m128i, b: __m128i) -> __m128i;
 
-    /// [`Steps::lifted`] without AVX2.
-    ///
-    /// # Safety
-    /// SSE4.1 is there.
     #[cfg(target_arch = "x86_64")]
     unsafe fn lifted128<const S: usize>(x: __m128i, t: __m128i) -> __m128i;
 
-    /// [`Steps::near`] on Arm, 8 samples a vector.
-    ///
-    /// # Safety
-    /// NEON is there.
     #[cfg(target_arch = "aarch64")]
     unsafe fn near<const S: usize>(a: int16x8_t, b: int16x8_t) -> int16x8_t;
 
-    /// [`Steps::lifted`] on Arm.
-    ///
-    /// # Safety
-    /// NEON is there.
     #[cfg(target_arch = "aarch64")]
     unsafe fn lifted<const S: usize>(x: int16x8_t, t: int16x8_t) -> int16x8_t;
 
-    /// [`Steps::near`] in WebAssembly, 8 samples a vector.
     #[cfg(target_feature = "simd128")]
     fn near<const S: usize>(a: v128, b: v128) -> v128;
 
-    /// [`Steps::lifted`] in WebAssembly.
     #[cfg(target_feature = "simd128")]
     fn lifted<const S: usize>(x: v128, t: v128) -> v128;
 }
@@ -241,7 +190,6 @@ impl Steps for Fix {
     }
 }
 
-/// The reversible 5/3 steps, on sums that wrap.
 impl Steps for i16 {
     #[inline(always)]
     fn one(s: usize, x: i16, a: i16, b: i16) -> i16 {
@@ -346,9 +294,6 @@ impl Steps for i16 {
     }
 }
 
-/// The irreversible 5/3 steps. Neighbour sums are halved as they are formed, so they never
-/// saturate: the second step adds half the sum rounded half up, the first takes away a
-/// quarter of it, from the halved sum rounded down and then halved again rounding half up.
 impl Steps for Fix53 {
     #[inline(always)]
     fn one(s: usize, x: i16, a: i16, b: i16) -> i16 {
@@ -474,14 +419,12 @@ pub(crate) fn raw_mut(x: &mut [Fix]) -> &mut [i16] {
     unsafe { std::slice::from_raw_parts_mut(x.as_mut_ptr().cast(), x.len()) }
 }
 
-/// Whether the vector kernels of [`wide`] run here.
 #[inline(always)]
 pub(crate) fn vectors() -> bool {
     // WebAssembly has no asking: a build for its vector unit runs nowhere else.
     cfg!(target_feature = "simd128") || super::simd::vectors() || super::simd::narrow()
 }
 
-/// Lifting step `s` of `x` from `a` and `b`, as far as the shortest of them goes.
 #[inline(always)]
 pub(crate) fn step<K: Steps>(s: usize, x: &mut [i16], a: &[i16], b: &[i16]) {
     let n = x.len().min(a.len()).min(b.len());
@@ -507,8 +450,6 @@ pub(crate) fn step<K: Steps>(s: usize, x: &mut [i16], a: &[i16], b: &[i16]) {
     }
 }
 
-/// Lifting step `s` along a line: `a[j]` from `b[j + o - 1]` and `b[j + o]`, with the ends of
-/// `b` repeated past them.
 #[inline(always)]
 pub(crate) fn along<K: Steps>(s: usize, a: &mut [i16], b: &[i16], o: usize) {
     let (na, nb) = (a.len(), b.len());
@@ -531,10 +472,6 @@ pub(crate) fn along<K: Steps>(s: usize, a: &mut [i16], b: &[i16], o: usize) {
     );
 }
 
-/// [`Fast::sweep`] of rows of 16-bit samples of type `T` through the steps of `K`.
-///
-/// # Safety
-/// As [`Fast::sweep`], and `T` is 16 bits of sample and nothing else.
 #[inline(always)]
 pub(crate) unsafe fn sweep<K: Steps, T>(ops: &[Op<T>], n: usize) {
     #[cfg(any(
@@ -591,9 +528,6 @@ pub(crate) unsafe fn sweep<K: Steps, T>(ops: &[Op<T>], n: usize) {
     }
 }
 
-/// Rows of one unit of the lifting steps from `first` on: the first step's row and its two
-/// neighbours, the first of them being the next step's row; then each later step's other
-/// neighbour, which is the row of the step after it.
 #[cfg_attr(
     not(any(
         target_arch = "x86_64",
@@ -604,11 +538,6 @@ pub(crate) unsafe fn sweep<K: Steps, T>(ops: &[Op<T>], n: usize) {
 )]
 pub(crate) type Unit = [*mut i16; 6];
 
-/// `ops` as units of the steps from one on to the last, when they are: as many of each step,
-/// the steps in turn, and each step's row a neighbour of the next step's, which takes the row
-/// the step before updated as its other neighbour. Taken a unit at a time they must read and
-/// write every row in the order they do a step at a time, which rows mirrored at an edge may
-/// break. Returns the units, their count and the first step.
 #[cfg_attr(
     not(any(
         target_arch = "x86_64",
@@ -675,7 +604,6 @@ pub(crate) fn units<T>(ops: &[Op<T>]) -> Option<([Unit; 4], usize, usize)> {
     Some((units, m, first))
 }
 
-/// Lifting step `s` of one sample from its two neighbours.
 #[inline(always)]
 fn one(s: usize, x: i16, a: i16, b: i16) -> i16 {
     <Fix as Steps>::one(s, x, a, b)
@@ -771,13 +699,11 @@ impl Fast for Fix {
     }
 }
 
-/// `x` as the 16-bit words they are.
 pub(crate) fn words53(x: &[Fix53]) -> &[i16] {
     // SAFETY: `Fix53` is an `i16` and nothing else.
     unsafe { std::slice::from_raw_parts(x.as_ptr().cast(), x.len()) }
 }
 
-/// [`words53`] to change.
 pub(crate) fn words53_mut(x: &mut [Fix53]) -> &mut [i16] {
     // SAFETY: `Fix53` is an `i16` and nothing else.
     unsafe { std::slice::from_raw_parts_mut(x.as_mut_ptr().cast(), x.len()) }
@@ -830,14 +756,11 @@ impl Fast for Fix53 {
     }
 }
 
-/// The kernels of [`broad`] where the processor has AVX2 and of [`thin`] where it has not.
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod wide {
     use super::{Op, Steps, Unit, broad, thin};
     use crate::decode::simd::narrow;
 
-    /// # Safety
-    /// [`super::vectors`] is true.
     #[inline(always)]
     pub(super) unsafe fn step<K: Steps>(s: usize, x: &mut [i16], a: &[i16], b: &[i16]) -> usize {
         // SAFETY: the caller's: the unit of whichever is called is there.
@@ -849,8 +772,6 @@ pub(crate) mod wide {
         }
     }
 
-    /// # Safety
-    /// As the kernels', and [`super::vectors`] is true.
     #[inline(always)]
     pub(super) unsafe fn units<K: Steps>(units: &[Unit], first: usize, n: usize) -> usize {
         // SAFETY: the caller's.
@@ -862,8 +783,6 @@ pub(crate) mod wide {
         }
     }
 
-    /// # Safety
-    /// As the kernels', and [`super::vectors`] is true.
     #[inline(always)]
     pub(super) unsafe fn sweep<K: Steps, T>(ops: &[Op<T>], n: usize) -> usize {
         // SAFETY: the caller's.
@@ -875,8 +794,6 @@ pub(crate) mod wide {
         }
     }
 
-    /// # Safety
-    /// [`super::vectors`] is true.
     #[inline(always)]
     pub(super) unsafe fn gain(x: &mut [i16]) -> usize {
         // SAFETY: the caller's.
@@ -888,8 +805,6 @@ pub(crate) mod wide {
         }
     }
 
-    /// # Safety
-    /// As the kernels', and [`super::vectors`] is true.
     #[inline(always)]
     pub(crate) unsafe fn interleave(d: *mut i16, l: &[i16], h: &[i16]) -> usize {
         // SAFETY: the caller's.
@@ -907,10 +822,6 @@ mod broad {
     use super::{GAIN, Op, Steps};
     use std::arch::x86_64::*;
 
-    /// Lifting step `S` of `n` samples, a multiple of 16, at `x` from those at `a` and `b`.
-    ///
-    /// # Safety
-    /// The three are good for `n` samples, and `x` overlaps neither of the others.
     #[inline]
     #[target_feature(enable = "avx2")]
     unsafe fn span<K: Steps, const S: usize>(x: *mut i16, a: *const i16, b: *const i16, n: usize) {
@@ -929,15 +840,8 @@ mod broad {
         }
     }
 
-    /// Runs of 64 samples that go unprobed after one that was not all zero.
     const REST: u8 = 7;
 
-    /// Lifting step `S` of 64 samples at `x`; with `probe`, nothing where the step takes
-    /// nothing from the neighbours all along, which leaves `x` as it is. Returns whether
-    /// that was so.
-    ///
-    /// # Safety
-    /// As [`span`], for 64 samples.
     #[inline]
     #[target_feature(enable = "avx2")]
     unsafe fn run<K: Steps, const S: usize>(
@@ -968,11 +872,6 @@ mod broad {
         false
     }
 
-    /// [`run`] of step `s`, probing when `rest` has run out and resting after a run that
-    /// had something in it: empty stretches are probed all along, full ones now and then.
-    ///
-    /// # Safety
-    /// As [`run`].
     #[inline]
     #[target_feature(enable = "avx2")]
     unsafe fn probed<K: Steps>(s: usize, x: *mut i16, a: *const i16, b: *const i16, rest: &mut u8) {
@@ -993,10 +892,6 @@ mod broad {
         };
     }
 
-    /// [`span`] of step `s`.
-    ///
-    /// # Safety
-    /// As [`span`].
     #[inline]
     #[target_feature(enable = "avx2")]
     unsafe fn any<K: Steps>(s: usize, x: *mut i16, a: *const i16, b: *const i16, n: usize) {
@@ -1011,11 +906,6 @@ mod broad {
         }
     }
 
-    /// Lifting step `S` of samples `done..n` of rows `n` long, done with the vector that
-    /// ends the rows: its lanes before `done` are left as they are.
-    ///
-    /// # Safety
-    /// As [`span`] for `n` samples, of which there are 16 or more, fewer than 16 from `done`.
     #[inline]
     #[target_feature(enable = "avx2")]
     unsafe fn last<K: Steps, const S: usize>(
@@ -1041,10 +931,6 @@ mod broad {
         }
     }
 
-    /// [`last`] of step `s` where the rows hold a vector; returns the samples then done.
-    ///
-    /// # Safety
-    /// As [`span`] for `n` samples, fewer than 16 of them from `done`.
     #[inline]
     #[target_feature(enable = "avx2")]
     unsafe fn ends<K: Steps>(
@@ -1070,8 +956,6 @@ mod broad {
         n
     }
 
-    /// [`Steps::one`] over three slices of one length, all of it when they hold a vector;
-    /// returns the samples done.
     #[target_feature(enable = "avx2")]
     pub(super) fn step<K: Steps>(s: usize, x: &mut [i16], a: &[i16], b: &[i16]) -> usize {
         let all = x.len().min(a.len()).min(b.len());
@@ -1089,11 +973,6 @@ mod broad {
         }
     }
 
-    /// The steps of each unit over rows of `n` samples, as the Arm kernel of that name;
-    /// returns the samples done, the whole vectors.
-    ///
-    /// # Safety
-    /// As [`super::sweep`] for the ops the units are made of.
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn units<K: Steps>(units: &[super::Unit], first: usize, n: usize) -> usize {
         let done = n / 16 * 16;
@@ -1136,11 +1015,6 @@ mod broad {
         done
     }
 
-    /// [`super::sweep`] over rows of `n` samples, runs of 64 at a time, all of them when
-    /// the rows hold a vector; returns the samples done.
-    ///
-    /// # Safety
-    /// As [`super::sweep`].
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn sweep<K: Steps, T>(ops: &[Op<T>], n: usize) -> usize {
         let mut rest = [0u8; 32];
@@ -1166,8 +1040,6 @@ mod broad {
         done
     }
 
-    /// `x` times what a low row gains on its way up a level, over whole vectors; returns the
-    /// samples done.
     #[target_feature(enable = "avx2")]
     pub(super) fn gain(x: &mut [i16]) -> usize {
         let g = _mm256_set1_epi16(GAIN);
@@ -1183,11 +1055,6 @@ mod broad {
         xs.len() * 16
     }
 
-    /// Low and high samples of 16 bits by turns into `d`, 16 of each a step; returns how
-    /// many of each it took.
-    ///
-    /// # Safety
-    /// `d` is good for twice as many samples as the shorter of `l` and `h` holds.
     #[target_feature(enable = "avx2")]
     pub(crate) unsafe fn interleave(d: *mut i16, l: &[i16], h: &[i16]) -> usize {
         let n = l.len().min(h.len()) / 16 * 16;
@@ -1210,16 +1077,11 @@ mod broad {
     }
 }
 
-/// The kernels of [`broad`] for processors without AVX2, 8 samples a vector.
 #[cfg(target_arch = "x86_64")]
 mod thin {
     use super::{GAIN, Op, Steps};
     use std::arch::x86_64::*;
 
-    /// Lifting step `S` of `n` samples, a multiple of 8, at `x` from those at `a` and `b`.
-    ///
-    /// # Safety
-    /// The three are good for `n` samples, and `x` overlaps neither of the others.
     #[inline]
     #[target_feature(enable = "sse4.1,ssse3")]
     unsafe fn span<K: Steps, const S: usize>(x: *mut i16, a: *const i16, b: *const i16, n: usize) {
@@ -1238,15 +1100,8 @@ mod thin {
         }
     }
 
-    /// Runs of 64 samples that go unprobed after one that was not all zero.
     const REST: u8 = 7;
 
-    /// Lifting step `S` of 64 samples at `x`; with `probe`, nothing where the step takes
-    /// nothing from the neighbours all along, which leaves `x` as it is. Returns whether
-    /// that was so.
-    ///
-    /// # Safety
-    /// As [`span`], for 64 samples.
     #[inline]
     #[target_feature(enable = "sse4.1,ssse3")]
     unsafe fn run<K: Steps, const S: usize>(
@@ -1279,11 +1134,6 @@ mod thin {
         false
     }
 
-    /// [`run`] of step `s`, probing when `rest` has run out and resting after a run that
-    /// had something in it: empty stretches are probed all along, full ones now and then.
-    ///
-    /// # Safety
-    /// As [`run`].
     #[inline]
     #[target_feature(enable = "sse4.1,ssse3")]
     unsafe fn probed<K: Steps>(s: usize, x: *mut i16, a: *const i16, b: *const i16, rest: &mut u8) {
@@ -1304,10 +1154,6 @@ mod thin {
         };
     }
 
-    /// [`span`] of step `s`.
-    ///
-    /// # Safety
-    /// As [`span`].
     #[inline]
     #[target_feature(enable = "sse4.1,ssse3")]
     unsafe fn any<K: Steps>(s: usize, x: *mut i16, a: *const i16, b: *const i16, n: usize) {
@@ -1322,11 +1168,6 @@ mod thin {
         }
     }
 
-    /// Lifting step `S` of samples `done..n` of rows `n` long, done with the vector that
-    /// ends the rows: its lanes before `done` are left as they are.
-    ///
-    /// # Safety
-    /// As [`span`] for `n` samples, of which there are 8 or more, fewer than 8 from `done`.
     #[inline]
     #[target_feature(enable = "sse4.1,ssse3")]
     unsafe fn last<K: Steps, const S: usize>(
@@ -1357,10 +1198,6 @@ mod thin {
         }
     }
 
-    /// [`last`] of step `s` where the rows hold a vector; returns the samples then done.
-    ///
-    /// # Safety
-    /// As [`span`] for `n` samples, fewer than 8 of them from `done`.
     #[inline]
     #[target_feature(enable = "sse4.1,ssse3")]
     unsafe fn ends<K: Steps>(
@@ -1386,8 +1223,6 @@ mod thin {
         n
     }
 
-    /// [`Steps::one`] over three slices of one length, all of it when they hold a vector;
-    /// returns the samples done.
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(super) fn step<K: Steps>(s: usize, x: &mut [i16], a: &[i16], b: &[i16]) -> usize {
         let all = x.len().min(a.len()).min(b.len());
@@ -1405,12 +1240,6 @@ mod thin {
         }
     }
 
-    /// The four steps of each unit over rows of `n` samples, a unit's rows held in
-    /// registers from step to step, 256 columns of every unit before the next; returns the
-    /// samples done, the whole vectors.
-    ///
-    /// # Safety
-    /// As [`super::sweep`] for the ops the units are made of.
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(super) unsafe fn units<K: Steps>(units: &[super::Unit], first: usize, n: usize) -> usize {
         let done = n / 8 * 8;
@@ -1466,11 +1295,6 @@ mod thin {
         done
     }
 
-    /// [`super::sweep`] over rows of `n` samples, runs of 64 at a time, all of them when
-    /// the rows hold a vector; returns the samples done.
-    ///
-    /// # Safety
-    /// As [`super::sweep`].
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(super) unsafe fn sweep<K: Steps, T>(ops: &[Op<T>], n: usize) -> usize {
         let mut rest = [0u8; 32];
@@ -1496,8 +1320,6 @@ mod thin {
         done
     }
 
-    /// `x` times what a low row gains on its way up a level, over whole vectors; returns the
-    /// samples done.
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(super) fn gain(x: &mut [i16]) -> usize {
         let g = _mm_set1_epi16(GAIN);
@@ -1515,11 +1337,6 @@ mod thin {
         xs.len() * 8
     }
 
-    /// Low and high samples of 16 bits by turns into `d`, 8 of each a step; returns how
-    /// many of each it took.
-    ///
-    /// # Safety
-    /// `d` is good for twice as many samples as the shorter of `l` and `h` holds.
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(super) unsafe fn interleave(d: *mut i16, l: &[i16], h: &[i16]) -> usize {
         let n = l.len().min(h.len()) / 8 * 8;
@@ -1541,16 +1358,11 @@ mod thin {
     }
 }
 
-/// The kernels of the x86 `broad` for Arm's vector unit, 8 samples a vector.
 #[cfg(target_arch = "aarch64")]
 pub(crate) mod wide {
     use super::{GAIN, Op, Steps};
     use std::arch::aarch64::*;
 
-    /// Lifting step `S` of `n` samples, a multiple of 8, at `x` from those at `a` and `b`.
-    ///
-    /// # Safety
-    /// The three are good for `n` samples, and `x` overlaps neither of the others.
     #[inline]
     #[target_feature(enable = "neon")]
     unsafe fn span<K: Steps, const S: usize>(x: *mut i16, a: *const i16, b: *const i16, n: usize) {
@@ -1566,15 +1378,8 @@ pub(crate) mod wide {
         }
     }
 
-    /// Runs of 64 samples that go unprobed after one that was not all zero.
     const REST: u8 = 7;
 
-    /// Lifting step `S` of 64 samples at `x`; with `probe`, nothing where the step takes
-    /// nothing from the neighbours all along, which leaves `x` as it is. Returns whether
-    /// that was so.
-    ///
-    /// # Safety
-    /// As [`span`], for 64 samples.
     #[inline]
     #[target_feature(enable = "neon")]
     unsafe fn run<K: Steps, const S: usize>(
@@ -1602,11 +1407,6 @@ pub(crate) mod wide {
         false
     }
 
-    /// [`run`] of step `s`, probing when `rest` has run out and resting after a run that
-    /// had something in it: empty stretches are probed all along, full ones now and then.
-    ///
-    /// # Safety
-    /// As [`run`].
     #[inline]
     #[target_feature(enable = "neon")]
     unsafe fn probed<K: Steps>(s: usize, x: *mut i16, a: *const i16, b: *const i16, rest: &mut u8) {
@@ -1627,10 +1427,6 @@ pub(crate) mod wide {
         };
     }
 
-    /// [`span`] of step `s`.
-    ///
-    /// # Safety
-    /// As [`span`].
     #[inline]
     #[target_feature(enable = "neon")]
     unsafe fn any<K: Steps>(s: usize, x: *mut i16, a: *const i16, b: *const i16, n: usize) {
@@ -1645,11 +1441,6 @@ pub(crate) mod wide {
         }
     }
 
-    /// Lifting step `S` of samples `done..n` of rows `n` long, done with the vector that
-    /// ends the rows: its lanes before `done` are left as they are.
-    ///
-    /// # Safety
-    /// As [`span`] for `n` samples, of which there are 8 or more, fewer than 8 from `done`.
     #[inline]
     #[target_feature(enable = "neon")]
     unsafe fn last<K: Steps, const S: usize>(
@@ -1671,10 +1462,6 @@ pub(crate) mod wide {
         }
     }
 
-    /// [`last`] of step `s` where the rows hold a vector; returns the samples then done.
-    ///
-    /// # Safety
-    /// As [`span`] for `n` samples, fewer than 8 of them from `done`.
     #[inline]
     #[target_feature(enable = "neon")]
     unsafe fn ends<K: Steps>(
@@ -1700,8 +1487,6 @@ pub(crate) mod wide {
         n
     }
 
-    /// [`Steps::one`] over three slices of one length, all of it when they hold a vector;
-    /// returns the samples done.
     #[target_feature(enable = "neon")]
     pub(super) fn step<K: Steps>(s: usize, x: &mut [i16], a: &[i16], b: &[i16]) -> usize {
         let all = x.len().min(a.len()).min(b.len());
@@ -1719,12 +1504,6 @@ pub(crate) mod wide {
         }
     }
 
-    /// The four steps of each unit over rows of `n` samples, a unit's rows held in
-    /// registers from step to step, 256 columns of every unit before the next; returns the
-    /// samples done, the whole vectors.
-    ///
-    /// # Safety
-    /// As [`super::sweep`] for the ops the units are made of.
     #[target_feature(enable = "neon")]
     pub(super) unsafe fn units<K: Steps>(units: &[super::Unit], first: usize, n: usize) -> usize {
         let done = n / 8 * 8;
@@ -1765,11 +1544,6 @@ pub(crate) mod wide {
         done
     }
 
-    /// [`super::sweep`] over rows of `n` samples, runs of 64 at a time, all of them when
-    /// the rows hold a vector; returns the samples done.
-    ///
-    /// # Safety
-    /// As [`super::sweep`].
     #[target_feature(enable = "neon")]
     pub(super) unsafe fn sweep<K: Steps, T>(ops: &[Op<T>], n: usize) -> usize {
         let mut rest = [0u8; 32];
@@ -1795,8 +1569,6 @@ pub(crate) mod wide {
         done
     }
 
-    /// `x` times what a low row gains on its way up a level, over whole vectors; returns the
-    /// samples done.
     #[target_feature(enable = "neon")]
     pub(super) fn gain(x: &mut [i16]) -> usize {
         let g = vdupq_n_s16(GAIN);
@@ -1811,11 +1583,6 @@ pub(crate) mod wide {
         xs.len() * 8
     }
 
-    /// Low and high samples of 16 bits by turns into `d`, 8 of each a step; returns how
-    /// many of each it took.
-    ///
-    /// # Safety
-    /// `d` is good for twice as many samples as the shorter of `l` and `h` holds.
     #[target_feature(enable = "neon")]
     pub(crate) unsafe fn interleave(d: *mut i16, l: &[i16], h: &[i16]) -> usize {
         let n = l.len().min(h.len()) / 8 * 8;
@@ -1834,16 +1601,11 @@ pub(crate) mod wide {
     }
 }
 
-/// The kernels of the x86 `broad` for WebAssembly's vector unit, 8 samples a vector.
 #[cfg(target_feature = "simd128")]
 pub(crate) mod wide {
     use super::{GAIN, Op, Steps};
     use std::arch::wasm32::*;
 
-    /// Lifting step `S` of `n` samples, a multiple of 8, at `x` from those at `a` and `b`.
-    ///
-    /// # Safety
-    /// The three are good for `n` samples, and `x` overlaps neither of the others.
     #[inline]
     unsafe fn span<K: Steps, const S: usize>(x: *mut i16, a: *const i16, b: *const i16, n: usize) {
         let mut i = 0;
@@ -1858,15 +1620,8 @@ pub(crate) mod wide {
         }
     }
 
-    /// Runs of 64 samples that go unprobed after one that was not all zero.
     const REST: u8 = 7;
 
-    /// Lifting step `S` of 64 samples at `x`; with `probe`, nothing where the step takes
-    /// nothing from the neighbours all along, which leaves `x` as it is. Returns whether
-    /// that was so.
-    ///
-    /// # Safety
-    /// As [`span`], for 64 samples.
     #[inline]
     unsafe fn run<K: Steps, const S: usize>(
         x: *mut i16,
@@ -1896,11 +1651,6 @@ pub(crate) mod wide {
         false
     }
 
-    /// [`run`] of step `s`, probing when `rest` has run out and resting after a run that
-    /// had something in it: empty stretches are probed all along, full ones now and then.
-    ///
-    /// # Safety
-    /// As [`run`].
     #[inline]
     unsafe fn probed<K: Steps>(s: usize, x: *mut i16, a: *const i16, b: *const i16, rest: &mut u8) {
         let probe = *rest == 0;
@@ -1920,10 +1670,6 @@ pub(crate) mod wide {
         };
     }
 
-    /// [`span`] of step `s`.
-    ///
-    /// # Safety
-    /// As [`span`].
     #[inline]
     unsafe fn any<K: Steps>(s: usize, x: *mut i16, a: *const i16, b: *const i16, n: usize) {
         // SAFETY: the caller's.
@@ -1937,11 +1683,6 @@ pub(crate) mod wide {
         }
     }
 
-    /// Lifting step `S` of samples `done..n` of rows `n` long, done with the vector that
-    /// ends the rows: its lanes before `done` are left as they are.
-    ///
-    /// # Safety
-    /// As [`span`] for `n` samples, of which there are 8 or more, fewer than 8 from `done`.
     #[inline]
     unsafe fn last<K: Steps, const S: usize>(
         x: *mut i16,
@@ -1965,10 +1706,6 @@ pub(crate) mod wide {
         }
     }
 
-    /// [`last`] of step `s` where the rows hold a vector; returns the samples then done.
-    ///
-    /// # Safety
-    /// As [`span`] for `n` samples, fewer than 8 of them from `done`.
     #[inline]
     unsafe fn ends<K: Steps>(
         s: usize,
@@ -1993,11 +1730,6 @@ pub(crate) mod wide {
         n
     }
 
-    /// [`Steps::one`] over three slices of one length, all of it when they hold a vector;
-    /// returns the samples done.
-    ///
-    /// # Safety
-    /// None to keep: it is unsafe as its namesakes for other units are, whose callers it shares.
     pub(super) unsafe fn step<K: Steps>(s: usize, x: &mut [i16], a: &[i16], b: &[i16]) -> usize {
         let all = x.len().min(a.len()).min(b.len());
         let n = all / 8 * 8;
@@ -2014,12 +1746,6 @@ pub(crate) mod wide {
         }
     }
 
-    /// The four steps of each unit over rows of `n` samples, a unit's rows held in
-    /// registers from step to step, 256 columns of every unit before the next; returns the
-    /// samples done, the whole vectors.
-    ///
-    /// # Safety
-    /// As [`super::sweep`] for the ops the units are made of.
     pub(super) unsafe fn units<K: Steps>(units: &[super::Unit], first: usize, n: usize) -> usize {
         let done = n / 8 * 8;
         for at in (0..done).step_by(256) {
@@ -2059,11 +1785,6 @@ pub(crate) mod wide {
         done
     }
 
-    /// [`super::sweep`] over rows of `n` samples, runs of 64 at a time, all of them when
-    /// the rows hold a vector; returns the samples done.
-    ///
-    /// # Safety
-    /// As [`super::sweep`].
     pub(super) unsafe fn sweep<K: Steps, T>(ops: &[Op<T>], n: usize) -> usize {
         let mut rest = [0u8; 32];
         let mut i = 0;
@@ -2088,11 +1809,6 @@ pub(crate) mod wide {
         done
     }
 
-    /// `x` times what a low row gains on its way up a level, over whole vectors; returns the
-    /// samples done.
-    ///
-    /// # Safety
-    /// None to keep: it is unsafe as its namesakes for other units are, whose callers it shares.
     pub(super) unsafe fn gain(x: &mut [i16]) -> usize {
         let g = i16x8_splat(GAIN);
         let (xs, _) = x.as_chunks_mut::<8>();
@@ -2109,11 +1825,6 @@ pub(crate) mod wide {
         xs.len() * 8
     }
 
-    /// Low and high samples of 16 bits by turns into `d`, 8 of each a step; returns how
-    /// many of each it took.
-    ///
-    /// # Safety
-    /// `d` is good for twice as many samples as the shorter of `l` and `h` holds.
     pub(crate) unsafe fn interleave(d: *mut i16, l: &[i16], h: &[i16]) -> usize {
         let n = l.len().min(h.len()) / 8 * 8;
         let mut i = 0;
@@ -2150,7 +1861,6 @@ mod tests {
         }
     }
 
-    /// One line of lifting in floating point, as [`Fast::hlift`] orders it.
     fn exact(lo: &[f64], hi: &[f64], p: usize) -> [Vec<f64>; 2] {
         let lift = |a: &[f64], b: &[f64], o: usize, c: f64| -> Vec<f64> {
             let cl = |i: isize| b[i.clamp(0, b.len() as isize - 1) as usize];
@@ -2216,8 +1926,6 @@ mod tests {
         }
     }
 
-    /// Batches of steps as lifting makes them, from the first step and from the second, swept
-    /// unit by unit, match the steps taken one row and one sample at a time.
     #[test]
     fn units_match_steps_in_turn() {
         let mut g = Lcg(9);
@@ -2282,8 +1990,6 @@ mod tests {
         }
     }
 
-    /// Rows long enough for every vector width's runs, with stretches where a step takes
-    /// nothing, lifted, interleaved and gained by the kernels, match one sample at a time.
     #[test]
     fn long_rows_match_single_samples() {
         fn check<K: Steps>(steps: usize, g: &mut Lcg, what: &str) {

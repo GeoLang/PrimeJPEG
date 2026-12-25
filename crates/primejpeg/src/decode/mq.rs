@@ -1,9 +1,3 @@
-//! The MQ arithmetic decoder (T.800 Annex C) and the raw bit decoder of the bypass mode. A context
-//! is one packed word, so a decision reads its probability and both next states without a branch on
-//! which symbol came.
-
-/// The probability states (T.800 Table C.2): Qe, the state after an MPS and after an LPS, and
-/// whether an LPS swaps the sense of the MPS.
 pub(crate) const QE: [(u32, u8, u8, bool); 47] = [
     (0x5601, 1, 1, true),
     (0x3401, 2, 6, false),
@@ -54,16 +48,13 @@ pub(crate) const QE: [(u32, u8, u8, bool); 47] = [
     (0x5601, 46, 46, false),
 ];
 
-/// The contexts of the cleanup pass's run-length decision and of its uniform bits.
 pub const CX_RUN: usize = 17;
 pub const CX_UNIFORM: usize = 18;
 
-/// The packed word of a context in `state` whose MPS is `mps`.
 const fn word(state: usize, mps: usize) -> u32 {
     QE[state].0 | ((state * 2 + mps) as u32) << 16
 }
 
-/// Context word after an MPS (low half) and an LPS (high half) renormalisation, by table row.
 pub(crate) static NEXT: [u64; 128] = {
     let mut t = [0u64; 128];
     let mut i = 0;
@@ -78,10 +69,8 @@ pub(crate) static NEXT: [u64; 128] = {
     t
 };
 
-/// Contexts as packed words: Qe in bits 0..16, table row `state * 2 + mps` from bit 16.
 pub(crate) type Ctx = [u32; 32];
 
-/// Every context at its initial state (T.800 Table D.7).
 pub(crate) fn fresh_contexts() -> Ctx {
     let mut c = [word(0, 0); 32];
     c[0] = word(4, 0);
@@ -91,13 +80,6 @@ pub(crate) fn fresh_contexts() -> Ctx {
 }
 
 #[derive(Clone, Copy)]
-/// The decoder's registers (T.800 C.3.1). The code register is 64 bits wide, the 16 that are
-/// compared on top, so bytes are taken in several at a time.
-///
-/// A decision costs the same whichever symbol comes, which suits data where neither can be
-/// foretold. `LEAN` tries the likely symbol without renormalisation first and leaves at once
-/// when that is what came: far fewer instructions where nearly every decision goes that way,
-/// slower where the processor cannot guess.
 pub(crate) struct Mq<'a, const LEAN: bool = false> {
     data: &'a [u8],
     pos: usize,
@@ -107,7 +89,6 @@ pub(crate) struct Mq<'a, const LEAN: bool = false> {
 }
 
 impl<'a, const LEAN: bool> Mq<'a, LEAN> {
-    /// INITDEC (T.800 C.3.5).
     pub(crate) fn new(data: &'a [u8]) -> Self {
         let mut d = Mq {
             data,
@@ -123,15 +104,12 @@ impl<'a, const LEAN: bool> Mq<'a, LEAN> {
         d
     }
 
-    /// Byte `i`; past the end the decoder reads 0xFF, as the standard has it.
     #[inline(always)]
     fn byte(&self, i: usize) -> u64 {
         self.data.get(i).map_or(0xFF, |&b| b as u64)
     }
 
     #[inline(never)]
-    /// BYTEIN (T.800 C.3.4) until the register is full: a byte after 0xFF brings seven bits, and at
-    /// a marker, 0xFF before a byte above 0x8F, ones are fed and no byte is passed.
     fn fill(mut self) -> Self {
         if let Some(&next) = self.data.get(self.pos..).and_then(<[u8]>::first_chunk::<8>) {
             let next = u64::from_be_bytes(next);
@@ -171,7 +149,6 @@ impl<'a, const LEAN: bool> Mq<'a, LEAN> {
     }
 
     #[inline(always)]
-    /// Decodes a decision in the context `w` and moves the context on (T.800 C.3.2).
     pub(crate) fn decode(&mut self, w: &mut u32) -> u32 {
         let cur = *w;
         let qe = cur & 0xFFFF;
@@ -202,8 +179,6 @@ impl<'a, const LEAN: bool> Mq<'a, LEAN> {
         (cur >> 16 & 1) ^ lps as u32
     }
 
-    /// Takes up to `n` decisions of context `w` that decode as a zero MPS without
-    /// renormalisation; returns how many.
     #[inline(always)]
     pub(crate) fn zeros(&mut self, w: u32, n: u32) -> u32 {
         if w >> 16 & 1 != 0 {
@@ -219,8 +194,6 @@ impl<'a, const LEAN: bool> Mq<'a, LEAN> {
 }
 
 #[derive(Clone, Copy)]
-/// Bits of a pass coded without the arithmetic coder (T.800 D.6), most significant first; the byte
-/// after 0xFF holds seven.
 pub struct RawDecoder<'a> {
     data: &'a [u8],
     pos: usize,

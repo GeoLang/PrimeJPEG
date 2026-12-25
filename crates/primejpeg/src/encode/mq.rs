@@ -1,10 +1,5 @@
-//! The MQ arithmetic encoder (T.800 C.2) and the raw bit writer of the bypass mode (T.800 D.6),
-//! each with its plain and its predictable termination.
-
 use crate::decode::mq::{NEXT, QE};
 
-/// Context words by table row, four a row: the word kept, after an MPS renormalisation and
-/// after an LPS.
 static STEP: [u32; 512] = {
     let mut t = [0u32; 512];
     let mut r = 0;
@@ -17,10 +12,8 @@ static STEP: [u32; 512] = {
     t
 };
 
-/// Marks a decision byte that stands for several equal decisions; see [`Reg::run`].
 pub(crate) const REPEAT: u8 = 0x20;
 
-/// MQ coder registers; `e` counts the bits shifted out of C plus `ct`.
 #[derive(Clone, Copy)]
 pub(crate) struct Reg {
     a: u32,
@@ -41,8 +34,6 @@ impl Default for Reg {
 }
 
 #[inline]
-/// BYTEOUT (T.800 C.2.7): a carry goes into the last byte, and the byte after 0xFF takes seven
-/// bits. Returns what is left of the code register and the bits its next byte takes.
 fn byte_out(out: &mut Vec<u8>, mut c: u32) -> (u32, u32) {
     let last = out.last_mut().expect("leading byte");
     if *last != 0xFF && c >= 0x800_0000 {
@@ -60,7 +51,6 @@ fn byte_out(out: &mut Vec<u8>, mut c: u32) -> (u32, u32) {
 
 #[inline(never)]
 #[cold]
-/// Shifts the code register `n` places and writes the bytes that fills.
 fn shift_out(out: &mut Vec<u8>, r: &mut Reg, mut n: u32) {
     while n >= r.ct {
         r.c <<= r.ct;
@@ -73,9 +63,6 @@ fn shift_out(out: &mut Vec<u8>, r: &mut Reg, mut n: u32) {
 }
 
 impl Reg {
-    /// Codes decision bytes in order: context in bits 0 to 4, decision in bit 7.
-    ///
-    /// A byte with bit 5 set stands for as many equal decisions as the byte after it says.
     pub fn run(&mut self, out: &mut Vec<u8>, cx: &mut [u32], dec: &[u8]) {
         let mut r = *self;
         let mut i = 0;
@@ -93,9 +80,6 @@ impl Reg {
         *self = r;
     }
 
-    /// Codes decision `d` in context word `cx` `n` times over. While it is the likely symbol
-    /// and the interval has room, all the decisions that leave the interval normalised go in
-    /// one step: each would take the same estimate off the interval and add it to the code.
     #[inline(never)]
     pub fn repeat(&mut self, out: &mut Vec<u8>, cx: &mut u32, d: u32, mut n: u32) {
         while n > 0 {
@@ -114,13 +98,10 @@ impl Reg {
         }
     }
 
-    /// Renormalisation shifts since the codeword started.
     pub fn shifts(&self) -> u32 {
         self.e - self.ct
     }
 
-    /// Codes decision `d` in context word `cx`. With `predict`, an MPS without
-    /// renormalisation takes a branch; otherwise only byte output does.
     #[inline(always)]
     pub fn encode(&mut self, out: &mut Vec<u8>, cx: &mut u32, d: u32, predict: bool) {
         let w = *cx;
@@ -153,15 +134,12 @@ impl Reg {
 }
 
 #[derive(Default)]
-/// An MQ codeword in the making. `out` begins with a byte that is there to take a carry and is no
-/// part of the codeword.
 pub(crate) struct MqEncoder {
     pub r: Reg,
     pub out: Vec<u8>,
 }
 
 impl MqEncoder {
-    /// Starts a new codeword, keeping the output allocation.
     pub fn restart(&mut self) {
         self.out.clear();
         self.out.push(0);
@@ -176,8 +154,6 @@ impl MqEncoder {
         (self.r.c, self.r.ct) = byte_out(&mut self.out, self.r.c);
     }
 
-    /// Ends the codeword and returns its bytes: by FLUSH (T.800 C.2.9), without a last byte of
-    /// 0xFF, or where `predictable` by the procedure of T.800 D.4.2 that a decoder can check.
     pub fn flush(&mut self, predictable: bool) -> &[u8] {
         if predictable {
             let mut k = 12i32 - self.r.ct as i32;
@@ -208,7 +184,6 @@ impl MqEncoder {
     }
 }
 
-/// Decoder read position after a non-decreasing number of renormalisation shifts.
 pub(crate) struct Position<'a> {
     data: &'a [u8],
     pos: usize,
@@ -217,7 +192,6 @@ pub(crate) struct Position<'a> {
 }
 
 impl<'a> Position<'a> {
-    /// A decoder at the start of `data`, with the bits its initialisation takes already read.
     pub fn new(data: &'a [u8]) -> Position<'a> {
         let mut p = Position {
             data,
@@ -233,8 +207,6 @@ impl<'a> Position<'a> {
         self.data.get(i).copied().unwrap_or(0xFF)
     }
 
-    /// Moves a byte on as the decoder's BYTEIN would and returns the bits it brings; at a marker it
-    /// stays.
     fn step(&mut self) -> u32 {
         if self.byte(self.pos) != 0xFF {
             self.pos += 1;
@@ -247,7 +219,6 @@ impl<'a> Position<'a> {
         }
     }
 
-    /// Bytes the decoder has taken once it has shifted `shifts` times.
     pub fn at(&mut self, shifts: u32) -> usize {
         let mut n = shifts - self.shifts;
         self.shifts = shifts;
@@ -263,12 +234,10 @@ impl<'a> Position<'a> {
     }
 }
 
-/// Raw bits of a bypass pass, most significant first; the byte after 0xFF takes seven.
 pub(crate) struct RawEncoder {
     out: Vec<u8>,
     c: u8,
     ct: u32,
-    /// Bits the byte being filled takes, of which `ct` are still free.
     fresh: u32,
 }
 
@@ -300,13 +269,10 @@ impl RawEncoder {
         }
     }
 
-    /// Bytes written, a part-filled one counted.
     pub fn len(&self) -> usize {
         self.out.len() + usize::from(self.ct < self.fresh)
     }
 
-    /// Fills the last byte with alternating bits from zero on. A last byte of 0xFF is dropped, or
-    /// where `predictable` followed by the byte the stuffing rule would bring (T.800 D.6).
     pub fn flush(&mut self, predictable: bool) -> &[u8] {
         let mut b = 0;
         while self.ct < self.fresh {

@@ -1,5 +1,0 @@
-module CPrimeJPEG [system] {
-    header "shim.h"
-    link "primejpeg_capi"
-    export *
-}

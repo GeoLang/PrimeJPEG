@@ -1,10 +1,6 @@
-//! A bounds-checked reader of big-endian fields, for marker segments and boxes; a read past the end
-//! reports what was being read and where in the file.
-
 use crate::error::{Error, Result};
 
 #[derive(Clone)]
-/// A cursor over `data`, which begins `base` bytes into the file.
 pub(crate) struct Reader<'a> {
     data: &'a [u8],
     pos: usize,
@@ -59,7 +55,6 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
 
-    /// A reader of the next `n` bytes on their own, which this one passes over.
     pub fn sub(&mut self, n: usize, what: &'static str) -> Result<Reader<'a>> {
         let base = self.offset();
         let data = self.bytes(n)?;

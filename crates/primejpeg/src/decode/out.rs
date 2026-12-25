@@ -1,5 +1,3 @@
-//! Synthesised lines to output samples.
-
 use super::dwt::{self, Chain, Madd, Rows};
 use super::fixed::{self, Fix, Fix53, mulhrs, q15};
 use super::geom::{Band, Rect};
@@ -10,16 +8,12 @@ use super::xfer::Window;
 use rayon::prelude::*;
 
 pub(super) trait Coef: dwt::Fast {
-    /// Panels a thread's share of a tile row is cut into: lifting floats costs enough that
-    /// narrower panels, more of them than threads, keep fast and slow cores evenly busy.
     const PANELS: usize = 1;
-    /// `b` for a band of `band`, its step scaled as these samples are.
     #[inline(always)]
     fn fold(b: BlockDecode, band: &Band) -> BlockDecode {
         super::image::folded::<Self>(b, band)
     }
     fn conv(b: &BlockDecode) -> impl Fn(u64, bool) -> Self;
-    /// Like `conv` for a word with the sign in bit 31 and the value below it.
     fn word(b: &BlockDecode) -> impl Fn(u32) -> Self;
     fn out(v: Self, f: &Fuse) -> i32;
     fn rct(v: [Self; 3]) -> [Self; 3];
@@ -29,8 +23,6 @@ pub(super) trait Coef: dwt::Fast {
             *o = Self::out(v, f);
         }
     }
-    /// Packs up to `n` pixel pairs of 8-bit gray or RGB from the low and high halves of the
-    /// last level, as [`pack8`] would one by one; returns how many pairs it did.
     #[inline(always)]
     fn pairs8(
         _out: &mut [u8],
@@ -42,9 +34,6 @@ pub(super) trait Coef: dwt::Fast {
     ) -> usize {
         0
     }
-    /// Writes up to `n` sample pairs from the low and high halves `lo` and `hi` into planar
-    /// `i32` rows `out` (with MCT across three components when `mct` is true), as [`Coef::out`]
-    /// and [`Coef::rct`] would; returns how many pairs it wrote.
     #[inline(always)]
     fn pairs32(
         _out: &mut [&mut [i32]],
@@ -56,14 +45,10 @@ pub(super) trait Coef: dwt::Fast {
     ) -> usize {
         0
     }
-    /// Up to `n` sample pairs of one component as 16-bit words from the low and high halves
-    /// of the last level, as [`Coef::out`] would give them one by one; returns the pairs done.
     #[inline(always)]
     fn pairs16(_out: &mut [u16], _lo: &[Self], _hi: &[Self], _f: &Fuse, _n: usize) -> usize {
         0
     }
-    /// [`Coef::pairs8`] for pixels of three samples of two bytes each, the high byte first
-    /// when `big`.
     #[inline(always)]
     fn pairs48(
         _out: &mut [u8],
@@ -76,15 +61,10 @@ pub(super) trait Coef: dwt::Fast {
     ) -> usize {
         0
     }
-    /// Dequantises raw 16-bit words into `dst` as [`Coef::conv`] would one by one, where
-    /// that takes no more than a product, and says whether the words were all zero; `None`
-    /// when it takes more and nothing was done.
     #[inline(always)]
     fn scale16(_src: &[i16], _dst: &mut [Self], _b: &BlockDecode) -> Option<bool> {
         None
     }
-    /// [`Coef::scale16`] of 32-bit words, a run at a time where all of a run's words fit 16
-    /// bits and one at a time where they do not; `None` where there is no `scale16`.
     #[inline(always)]
     fn scale32(src: &[i32], dst: &mut [Self], b: &BlockDecode) -> Option<bool> {
         const RUN: usize = 64;
@@ -110,8 +90,6 @@ pub(super) trait Coef: dwt::Fast {
         }
         Some(zero)
     }
-    /// `row` as 16-bit samples and the shift that takes a decoded word's magnitude to one,
-    /// where a sample is that magnitude with the word's sign and no more.
     #[inline(always)]
     fn words16(_row: &mut [Self]) -> Option<(&mut [i16], u32)> {
         None
@@ -122,14 +100,10 @@ pub(super) trait Coef: dwt::Fast {
             [*a, *b, *c] = Self::rct([*a, *b, *c]);
         }
     }
-    /// Whether samples of 16 bits hold what the colour transform, where there is one, makes
-    /// of components within `r`.
     #[inline(always)]
     fn narrow(_r: &[u64], _mct: bool) -> bool {
         true
     }
-    /// Rows of 32-bit float samples times `gain` as samples of this type, rounded to
-    /// nearest and cut to what the type holds; returns whether they all came out zero.
     #[inline(always)]
     fn lower(_src: &[f32], _dst: &mut [Self], _gain: f32) -> bool {
         false
@@ -225,7 +199,6 @@ impl Coef for i32 {
     }
 }
 
-/// Reversible samples of components of 30 bits and more.
 impl Coef for i64 {
     #[inline(always)]
     fn word(_: &BlockDecode) -> impl Fn(u32) -> i64 {
@@ -347,15 +320,10 @@ impl Coef for i16 {
     }
 }
 
-/// Inverse irreversible colour transform multipliers in units of 2^-15, the two above one
-/// less the whole they add.
 const ICT: [i16; 4] = [q15(0.402), q15(0.34413), q15(0.71414), q15(0.772)];
 
-/// One over the unit of fixed samples, in units of 2^-15.
 const PER: i16 = (32768 / fixed::UNIT) as i16;
 
-/// The step of fixed samples as a shift up and a multiplier in units of 2^-15, where
-/// dequantising is no more than that product.
 fn plain(b: &BlockDecode) -> Option<(u32, i16)> {
     let step = 0.5 * b.delta;
     // The least shift that takes the step under one, from its exponent.
@@ -473,8 +441,6 @@ impl Coef for Fix {
     fn out(v: Fix, f: &Fuse) -> i32 {
         (mulhrs(v.0, PER) as i64 + f.whole).clamp(f.lo, f.hi) as i32
     }
-    /// Sums saturate, and a sum that does lands, with what is still added to it, a quarter
-    /// of the range or more outside zero: far beyond where 8-bit samples are clamped.
     #[inline(always)]
     fn rct([y, cb, cr]: [Fix; 3]) -> [Fix; 3] {
         let (y, cb, cr) = (y.0, cb.0, cr.0);
@@ -514,15 +480,12 @@ impl Coef for Fix {
     }
 }
 
-/// Rows of [`Fix53`] as the rows of [`Fix`] they are, sample for sample.
 fn fixes<'r>(rows: &'r [&[Fix53]]) -> &'r [&'r [Fix]] {
     // SAFETY: both are an `i16` and nothing else, so slices of them, and slices of those
     // slices, have one layout.
     unsafe { &*(rows as *const [&[Fix53]] as *const [&[Fix]]) }
 }
 
-/// The 16-bit irreversible 5/3 samples convert and come out as [`Fix`] does; only their
-/// lifting differs.
 impl Coef for Fix53 {
     #[inline(always)]
     fn fold(b: BlockDecode, band: &Band) -> BlockDecode {
@@ -577,7 +540,6 @@ impl Coef for Fix53 {
     }
 }
 
-/// The irreversible 5/3 kernel's samples convert and come out as plain single floats do.
 impl Coef for dwt::Irr53s {
     #[inline(always)]
     fn word(b: &BlockDecode) -> impl Fn(u32) -> Self {
@@ -644,8 +606,6 @@ impl Coef for dwt::Irr53s {
     }
 }
 
-/// The stand-in for single floats where a multiply-add is not rounded once by the processor:
-/// its samples convert and come out as plain single floats do.
 #[cfg(target_arch = "x86_64")]
 impl Coef for dwt::Soft {
     const PANELS: usize = 2;
@@ -725,7 +685,6 @@ impl Coef for dwt::Soft {
     }
 }
 
-/// Samples of the irreversible 5/3 kernel as the plain floats they are.
 fn floats(v: &[dwt::Irr53s]) -> &[f32] {
     // SAFETY: Irr53s is a transparent f32, so the slices have one layout.
     unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), v.len()) }
@@ -828,9 +787,6 @@ macro_rules! float {
     )*};
 }
 
-/// `x` rounded half away from zero. WebAssembly has no instruction for it and calls a routine
-/// instead; it has one that drops the fraction, which after adding the largest number under a
-/// half gives the same for every `x` there is.
 #[inline(always)]
 fn round(x: f32) -> f32 {
     #[cfg(target_arch = "wasm32")]
@@ -994,7 +950,6 @@ pub(super) struct Fuse {
     single: [f32; 3],
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     int: Option<[i32; 3]>,
-    /// The level shift and the bounds less it, where all three fit.
     early: Option<[i32; 3]>,
 }
 
@@ -1234,10 +1189,6 @@ fn pack32_three<T: Whole>(
     true
 }
 
-/// [`fuse_output`] of all the components at once into rows of interleaved 8-bit pixels, gray
-/// or of three components, packed as [`TileRow::bytes`] packs them. Whether it could: the
-/// components must all wait on a last level of one shape that splits across, in samples of
-/// one type, and go to one place.
 pub(super) fn fuse_bytes(
     lazy: &[Option<Lazy>],
     rows: &Rows<u8>,
@@ -1405,12 +1356,8 @@ fn put_row<T: Copy, O>(out: &mut [O], row: &[T], l: dwt::Level, sx: usize, g: im
     }
 }
 
-/// Pairs that every packing kernel takes whole. A row's last pairs, too few for a kernel,
-/// are packed once more together with the ones before them, which gives those the same
-/// samples again, rather than one at a time.
 const WHOLE: usize = 16;
 
-/// [`put_row`] of one component into 16-bit words.
 #[inline(always)]
 fn put16<T: Coef>(out: &mut [u16], row: &[T], l: dwt::Level, sx: usize, f: &Fuse) {
     let g = |v| T::out(v, f) as u16;
@@ -1443,16 +1390,12 @@ fn put16<T: Coef>(out: &mut [u16], row: &[T], l: dwt::Level, sx: usize, f: &Fuse
     }
 }
 
-/// Where synthesised rows go: one `i32` plane per component, or interleaved samples of two
-/// bytes each when wide (big-endian when big), else one; or planes of samples at their own
-/// size, which take finished rows only.
 pub(super) enum Dst {
     Planes(Vec<Rows<i32>>),
     Bytes(Rows<u8>, bool, bool),
     Slim(Vec<Slim>),
 }
 
-/// A plane of samples of up to 8 bits or of up to 16, signed ones in two's complement.
 pub(super) enum Slim {
     B(Rows<u8>),
     H(Rows<u16>),
@@ -1558,8 +1501,6 @@ impl TileRow<'_> {
     }
 }
 
-/// [`pack8`] for pixels of three samples of two bytes each, the high byte first when `big`.
-/// Whether it wrote the row: only sample types with a kernel for the whole of it do.
 #[inline(always)]
 fn pack48<T: Coef>(
     out: &mut [u8],
@@ -1614,8 +1555,6 @@ fn pack48<T: Coef>(
     true
 }
 
-/// Interleaves rows of 16-bit samples, a row a component, into pixels of two bytes a sample,
-/// the high byte first when `big`.
 #[inline(always)]
 fn weave16(out: &mut [u8], rows: &[Vec<u16>], big: bool) {
     let bytes = |v: u16| match big {
@@ -1663,8 +1602,6 @@ fn weave16(out: &mut [u8], rows: &[Vec<u16>], big: bool) {
     }
 }
 
-/// Writes one row of 8-bit gray or RGB pixels straight from the low and high halves of the
-/// last level of each line, as `put_row` would after the colour transform.
 #[inline(always)]
 fn pack8<T: Coef>(out: &mut [u8], lines: &[&[T]], l: dwt::Level, sx: usize, f: &[Fuse], mct: bool) {
     let c = lines.len();
@@ -1716,8 +1653,6 @@ use super::simd::vectors;
 #[cfg(any(target_arch = "x86_64", target_feature = "simd128"))]
 use fixed::vectors;
 
-/// Writes one row of 1 or 3 planar `i32` components straight from the low and high halves of the
-/// last level of each line, as [`Coef::out`] would after the colour transform.
 #[inline(always)]
 fn pack32<T: Coef>(
     out: &mut [&mut [i32]],
@@ -1787,7 +1722,6 @@ fn pack32<T: Coef>(
     }
 }
 
-/// Clamp bounds and level shift of each component when they keep every result a byte.
 #[cfg(any(
     target_arch = "x86_64",
     target_arch = "aarch64",
@@ -1803,7 +1737,6 @@ fn byte_bounds(f: &[Fuse]) -> Option<[[i32; 3]; 3]> {
     Some(k)
 }
 
-/// Level shift and pre-shift clamp bounds of each component where all fit in 32-bit integers.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn early_bounds(f: &[Fuse]) -> Option<[[i32; 3]; 3]> {
     let mut k = [[0; 3]; 3];
@@ -1813,8 +1746,6 @@ fn early_bounds(f: &[Fuse]) -> Option<[[i32; 3]; 3]> {
     Some(k)
 }
 
-/// Level shift and output clamp bounds for fixed-point components where `mulhrs + whole`
-/// cannot overflow `i32`.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn fix_int_bounds(f: &[Fuse]) -> Option<[[i32; 3]; 3]> {
     let mut k = [[0; 3]; 3];
@@ -1826,15 +1757,12 @@ fn fix_int_bounds(f: &[Fuse]) -> Option<[[i32; 3]; 3]> {
     Some(k)
 }
 
-/// The kernels of [`pack256`] where the processor has AVX2 and of [`pack128`], which has
-/// those of 16- and 32-bit samples and leaves floats to the plain loops, where it has not.
 #[cfg(target_arch = "x86_64")]
 #[allow(clippy::missing_safety_doc)]
 mod pack {
     use super::{Fix, pack128, pack256};
     use crate::decode::simd::narrow;
 
-    /// A kernel of both sizes. Unsafe as the two are: `vectors` is true.
     macro_rules! either {
         ($($name:ident($($arg:ident: $t:ty),*) -> $r:ty;)*) => {$(
             #[inline(always)]
@@ -1850,7 +1778,6 @@ mod pack {
         )*};
     }
 
-    /// A kernel of floats, which without AVX2 does nothing.
     macro_rules! wide_only {
         ($($name:ident($($arg:ident: $t:ty),*);)*) => {$(
             #[inline(always)]
@@ -1889,14 +1816,11 @@ mod pack {
     }
 }
 
-/// The kernels of [`pack256`] for 16- and 32-bit samples on processors without AVX2, half
-/// as many samples a step.
 #[cfg(target_arch = "x86_64")]
 mod pack128 {
     use super::{Fix, fixed};
     use std::arch::x86_64::*;
 
-    /// Where the bytes of component `j` go in the `k`th 16 bytes of 16 pixels of three.
     const fn third(k: usize, j: usize) -> [i8; 16] {
         let mut t = [-1i8; 16];
         let mut i = 0;
@@ -1910,10 +1834,6 @@ mod pack128 {
         t
     }
 
-    /// Stores 16 pixels of three bytes, a row of `px` a component, at `at`.
-    ///
-    /// # Safety
-    /// `at` is good for 48 bytes.
     #[inline]
     #[target_feature(enable = "sse4.1,ssse3")]
     unsafe fn put3(at: *mut u8, px: [__m128i; 3]) {
@@ -1933,9 +1853,6 @@ mod pack128 {
         }
     }
 
-    /// 8 pixel pairs a step from the 16-bit halves of `C` components, a byte to a sample:
-    /// `mix` is the colour transform of a step's low or high halves and `fix` what brings
-    /// component `j` into a byte's range. Returns the pairs done.
     #[inline]
     #[target_feature(enable = "sse4.1,ssse3")]
     fn pairs16<const C: usize>(
@@ -1973,8 +1890,6 @@ mod pack128 {
         n
     }
 
-    /// What brings a component within its clamp bounds and level shift `k`, both as 16-bit
-    /// vectors; bounds that are all of a byte's range are left to the packing.
     #[inline]
     #[target_feature(enable = "sse4.1,ssse3")]
     fn bounds(k: &[[i32; 3]]) -> ([[__m128i; 3]; 3], bool) {
@@ -1985,7 +1900,6 @@ mod pack128 {
         (v, k.iter().all(|k| k[1] == 0 && k[2] == 255))
     }
 
-    /// 8 pixel pairs a step from `i16` halves; returns the pairs done.
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(super) fn pairs_i16(
         out: &mut [u8],
@@ -2015,7 +1929,6 @@ mod pack128 {
         }
     }
 
-    /// 8 pixel pairs a step from fixed halves; returns the pairs done.
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(super) fn pairs_fix(
         out: &mut [u8],
@@ -2056,15 +1969,12 @@ mod pack128 {
         }
     }
 
-    /// Whether any bit of `v` is set, as a sample that is zero if none is.
     #[inline]
     #[target_feature(enable = "sse4.1,ssse3")]
     fn any(v: __m128i) -> i16 {
         (_mm_testz_si128(v, v) == 0) as i16
     }
 
-    /// `src` shifted up by `sh` and times `m / 2^15` into `dst`, 8 samples a step; returns
-    /// the samples done, and zero if they were all zero.
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(super) fn scale_fix(src: &[i16], dst: &mut [i16], sh: u32, m: i16) -> (usize, i16) {
         let (count, m) = (_mm_cvtsi32_si128(sh as i32), _mm_set1_epi16(m));
@@ -2083,8 +1993,6 @@ mod pack128 {
         (8 * dst.len().min(src.len()), any(all))
     }
 
-    /// `src` times `gain`, rounded, into 16 bits, 8 samples a step; returns the samples
-    /// done, and zero if they all came out zero.
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(super) fn lower_fix(src: &[f32], dst: &mut [i16], gain: f32) -> (usize, i16) {
         let gain = _mm_set1_ps(gain);
@@ -2104,7 +2012,6 @@ mod pack128 {
         (8 * dst.len().min(src.len()), any(all))
     }
 
-    /// 8 pixel pairs a step from `i32` halves; returns the pairs done.
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(super) fn pairs_i32(
         out: &mut [u8],
@@ -2167,8 +2074,6 @@ mod pack128 {
         i
     }
 
-    /// 4 sample pairs a step from `i32` halves, clamped to `min..=max` and then shifted by
-    /// `whole` into 16-bit words; returns the pairs done.
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(super) fn pairs16_i32(
         out: &mut [u16],
@@ -2196,7 +2101,6 @@ mod pack128 {
         i
     }
 
-    /// 8 sample pairs a step from `i16` halves into 16-bit words; returns the pairs done.
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(super) fn pairs16_i16(
         out: &mut [u16],
@@ -2396,8 +2300,6 @@ mod pack256 {
     use super::{Fix, fixed};
     use std::arch::x86_64::*;
 
-    /// Byte shuffles that spread 16 red, green or blue bytes over the three 16-byte parts of
-    /// 16 interleaved pixels.
     const RGB: [[[i8; 16]; 3]; 3] = {
         let mut t = [[[-128i8; 16]; 3]; 3];
         let mut part = 0;
@@ -2413,8 +2315,6 @@ mod pack256 {
         t
     };
 
-    /// [`RGB`] for samples of two bytes, eight to a component, their bytes as they are or
-    /// swapped.
     const RGB16: [[[[i8; 16]; 3]; 3]; 2] = {
         let mut t = [[[[-128i8; 16]; 3]; 3]; 2];
         let mut swap = 0;
@@ -2430,8 +2330,6 @@ mod pack256 {
         t
     };
 
-    /// Interleaves the 16-bit samples of three rows into pixels of six bytes, the high byte
-    /// of a sample first when `big`, eight pixels a step; returns the pixels done.
     #[target_feature(enable = "avx2")]
     pub(super) fn weave16(out: &mut [u8], rows: [&[u16]; 3], big: bool) -> usize {
         let n = rows
@@ -2464,8 +2362,6 @@ mod pack256 {
         i
     }
 
-    /// 8 pixel pairs a step from `f32` halves of three components into pixels of three
-    /// 16-bit samples, the high byte first when `big`; returns the pairs done.
     #[target_feature(enable = "avx2,fma")]
     pub(super) fn pairs48_f32(
         out: &mut [u8],
@@ -2533,7 +2429,6 @@ mod pack256 {
         i
     }
 
-    /// Stores 16 pixels from their red, green and blue bytes.
     #[inline]
     #[target_feature(enable = "avx2")]
     fn rgb48(c: [__m128i; 3], out: &mut [u8]) {
@@ -2550,7 +2445,6 @@ mod pack256 {
         }
     }
 
-    /// Stores 32 pixels from their red, green and blue bytes, 16 pixels to a lane.
     #[inline]
     #[target_feature(enable = "avx2")]
     fn rgb96(c: [__m256i; 3], out: &mut [u8]) {
@@ -2571,10 +2465,6 @@ mod pack256 {
         }
     }
 
-    /// [`rgb96`] with its shuffles ready, to wherever `out` points.
-    ///
-    /// # Safety
-    /// `out` is good for 96 bytes.
     #[inline]
     #[target_feature(enable = "avx2")]
     unsafe fn rgb96_at(c: [__m256i; 3], m: &[[__m256i; 3]; 3], out: *mut u8) {
@@ -2595,9 +2485,6 @@ mod pack256 {
         }
     }
 
-    /// 16 pixel pairs a step from the 16-bit halves of `C` components, a byte to a sample:
-    /// `mix` is the colour transform of a step's low or high halves and `fix` what brings
-    /// component `j` into a byte's range. Returns the pairs done.
     #[inline]
     #[target_feature(enable = "avx2")]
     fn pairs16<const C: usize>(
@@ -2641,8 +2528,6 @@ mod pack256 {
         n
     }
 
-    /// What brings a component within its clamp bounds and level shift `k`, both as 16-bit
-    /// vectors; bounds that are all of a byte's range are left to the packing.
     #[inline]
     #[target_feature(enable = "avx2")]
     fn bounds(k: &[[i32; 3]]) -> ([[__m256i; 3]; 3], bool) {
@@ -2653,7 +2538,6 @@ mod pack256 {
         (v, k.iter().all(|k| k[1] == 0 && k[2] == 255))
     }
 
-    /// 16 pixel pairs a step from `i16` halves; returns the pairs done.
     #[target_feature(enable = "avx2")]
     pub(super) fn pairs_i16(
         out: &mut [u8],
@@ -2683,7 +2567,6 @@ mod pack256 {
         }
     }
 
-    /// 16 pixel pairs a step from fixed halves; returns the pairs done.
     #[target_feature(enable = "avx2")]
     pub(super) fn pairs_fix(
         out: &mut [u8],
@@ -2724,15 +2607,12 @@ mod pack256 {
         }
     }
 
-    /// Whether any bit of `v` is set, as a sample that is zero if none is.
     #[inline]
     #[target_feature(enable = "avx2")]
     fn any(v: __m256i) -> i16 {
         (_mm256_testz_si256(v, v) == 0) as i16
     }
 
-    /// `src` shifted up by `sh` and times `m / 2^15` into `dst`, 16 samples a step; returns
-    /// the samples done, and zero if they were all zero.
     #[target_feature(enable = "avx2")]
     pub(super) fn scale_fix(src: &[i16], dst: &mut [i16], sh: u32, m: i16) -> (usize, i16) {
         let (count, m) = (_mm_cvtsi32_si128(sh as i32), _mm256_set1_epi16(m));
@@ -2751,8 +2631,6 @@ mod pack256 {
         (16 * dst.len().min(src.len()), any(all))
     }
 
-    /// `src` times `gain`, rounded, into 16 bits, 16 samples a step; returns the samples
-    /// done, and zero if they all came out zero.
     #[target_feature(enable = "avx2")]
     pub(super) fn lower_fix(src: &[f32], dst: &mut [i16], gain: f32) -> (usize, i16) {
         let gain = _mm256_set1_ps(gain);
@@ -2772,8 +2650,6 @@ mod pack256 {
         (16 * dst.len().min(src.len()), any(all))
     }
 
-    /// Stores 8 pixel pairs, given as the low and high half bytes of each component in
-    /// 32-bit lanes.
     #[inline]
     #[target_feature(enable = "avx2")]
     fn put16(px: [[__m256i; 2]; 3], c: usize, out: &mut [u8]) {
@@ -2798,7 +2674,6 @@ mod pack256 {
         }
     }
 
-    /// 8 pixel pairs a step from `i32` halves; returns the pairs done.
     #[target_feature(enable = "avx2")]
     pub(super) fn pairs_i32(
         out: &mut [u8],
@@ -2841,8 +2716,6 @@ mod pack256 {
         i
     }
 
-    /// 8 sample pairs a step from `i32` halves, clamped to `min..=max` and then shifted by
-    /// `whole` into 16-bit words; returns the pairs done.
     #[target_feature(enable = "avx2")]
     pub(super) fn pairs16_i32(
         out: &mut [u16],
@@ -2873,7 +2746,6 @@ mod pack256 {
         i
     }
 
-    /// 16 sample pairs a step from `i16` halves into 16-bit words; returns the pairs done.
     #[target_feature(enable = "avx2")]
     pub(super) fn pairs16_i16(
         out: &mut [u16],
@@ -2905,7 +2777,6 @@ mod pack256 {
         i
     }
 
-    /// 8 sample pairs a step from `f32` halves into 16-bit words; returns the pairs done.
     #[target_feature(enable = "avx2,fma")]
     pub(super) fn pairs16_f32(
         out: &mut [u16],
@@ -2936,7 +2807,6 @@ mod pack256 {
         i
     }
 
-    /// 16 pixel pairs a step from `f32` halves, then 8; returns the pairs done.
     #[target_feature(enable = "avx2,fma")]
     pub(super) fn pairs_f32(
         out: &mut [u8],
@@ -3232,14 +3102,11 @@ mod pack256 {
     }
 }
 
-/// The loops of the x86 `pack` for Arm's vector unit, half as many samples a step.
 #[cfg(target_arch = "aarch64")]
 mod pack {
     use super::{Fix, fixed};
     use std::arch::aarch64::*;
 
-    /// Interleaves the 16-bit samples of three rows into pixels of six bytes, the high byte
-    /// of a sample first when `big`, eight pixels a step; returns the pixels done.
     #[target_feature(enable = "neon")]
     pub(super) fn weave16(out: &mut [u8], rows: [&[u16]; 3], big: bool) -> usize {
         let n = rows
@@ -3267,8 +3134,6 @@ mod pack {
         i
     }
 
-    /// 4 pixel pairs a step from `f32` halves of three components into pixels of three
-    /// 16-bit samples, the high byte first when `big`; returns the pairs done.
     #[target_feature(enable = "neon")]
     pub(super) fn pairs48_f32(
         out: &mut [u8],
@@ -3317,8 +3182,6 @@ mod pack {
         i
     }
 
-    /// Three rows of eight 16-bit samples as the three rows of bytes whose interleaving is
-    /// theirs: a store of 16-bit triples would ask for an aligned place.
     #[inline]
     #[target_feature(enable = "neon")]
     fn weave(a: uint16x8_t, b: uint16x8_t, c: uint16x8_t) -> uint8x16x3_t {
@@ -3348,9 +3211,6 @@ mod pack {
         )
     }
 
-    /// 8 pixel pairs a step from the 16-bit halves of `C` components, a byte to a sample:
-    /// `mix` is the colour transform of a step's low or high halves and `fix` what brings
-    /// component `j` into a byte's range. Returns the pairs done.
     #[inline]
     #[target_feature(enable = "neon")]
     fn pairs16<const C: usize>(
@@ -3387,8 +3247,6 @@ mod pack {
         n
     }
 
-    /// What brings a component within its clamp bounds and level shift `k`, both as 16-bit
-    /// vectors; bounds that are all of a byte's range are left to the packing.
     #[inline]
     #[target_feature(enable = "neon")]
     fn bounds(k: &[[i32; 3]]) -> ([[int16x8_t; 3]; 3], bool) {
@@ -3399,7 +3257,6 @@ mod pack {
         (v, k.iter().all(|k| k[1] == 0 && k[2] == 255))
     }
 
-    /// 8 pixel pairs a step from `i16` halves; returns the pairs done.
     #[target_feature(enable = "neon")]
     pub(super) fn pairs_i16(
         out: &mut [u8],
@@ -3429,9 +3286,6 @@ mod pack {
         }
     }
 
-    /// 8 pixel pairs a step from fixed halves; returns the pairs done. The rounding
-    /// multiply differs from x86's only where both factors are the lowest number there is,
-    /// and one factor here is always a constant that is not.
     #[target_feature(enable = "neon")]
     pub(super) fn pairs_fix(
         out: &mut [u8],
@@ -3472,15 +3326,12 @@ mod pack {
         }
     }
 
-    /// Whether any bit of `v` is set, as a sample that is zero if none is.
     #[inline]
     #[target_feature(enable = "neon")]
     fn any(v: int16x8_t) -> i16 {
         (vmaxvq_u16(vreinterpretq_u16_s16(v)) != 0) as i16
     }
 
-    /// `src` shifted up by `sh` and times `m / 2^15` into `dst`, 8 samples a step; returns
-    /// the samples done, and zero if they were all zero.
     #[target_feature(enable = "neon")]
     pub(super) fn scale_fix(src: &[i16], dst: &mut [i16], sh: u32, m: i16) -> (usize, i16) {
         let (count, m) = (vdupq_n_s16(sh as i16), vdupq_n_s16(m));
@@ -3498,8 +3349,6 @@ mod pack {
         (8 * dst.len().min(src.len()), any(all))
     }
 
-    /// `src` times `gain`, rounded, into 16 bits, 8 samples a step; returns the samples
-    /// done, and zero if they all came out zero.
     #[target_feature(enable = "neon")]
     pub(super) fn lower_fix(src: &[f32], dst: &mut [i16], gain: f32) -> (usize, i16) {
         let gain = vdupq_n_f32(gain);
@@ -3519,8 +3368,6 @@ mod pack {
         (8 * dst.len().min(src.len()), any(all))
     }
 
-    /// The bytes of 8 pixel pairs of a component from its low and high half samples in
-    /// 32-bit lanes, four pairs to `a` and four to `b`.
     #[inline]
     #[target_feature(enable = "neon")]
     fn bytes(a: [int32x4_t; 2], b: [int32x4_t; 2]) -> uint8x16_t {
@@ -3530,7 +3377,6 @@ mod pack {
         vcombine_u8(vqmovun_s16(words(a)), vqmovun_s16(words(b)))
     }
 
-    /// Stores the 16 pixels `px` of `c` components at `out`.
     #[inline]
     #[target_feature(enable = "neon")]
     fn put(px: [uint8x16_t; 3], c: usize, out: &mut [u8]) {
@@ -3544,7 +3390,6 @@ mod pack {
         }
     }
 
-    /// 8 pixel pairs a step from `i32` halves; returns the pairs done.
     #[target_feature(enable = "neon")]
     pub(super) fn pairs_i32(
         out: &mut [u8],
@@ -3596,8 +3441,6 @@ mod pack {
         i
     }
 
-    /// 4 sample pairs a step from `i32` halves, clamped to `min..=max` and then shifted by
-    /// `whole` into 16-bit words; returns the pairs done.
     #[target_feature(enable = "neon")]
     pub(super) fn pairs16_i32(
         out: &mut [u16],
@@ -3625,7 +3468,6 @@ mod pack {
         i
     }
 
-    /// 8 sample pairs a step from `i16` halves into 16-bit words; returns the pairs done.
     #[target_feature(enable = "neon")]
     pub(super) fn pairs16_i16(
         out: &mut [u16],
@@ -3656,10 +3498,6 @@ mod pack {
         i
     }
 
-    /// What takes a float sample to its place: the shifted sample times 256, which is
-    /// exact, is clamped and truncated; rounding off the eight fraction bits then rounds
-    /// the sample half up, as `round` does a value that is not negative. Not-a-number takes
-    /// the lower bound, as it does there. `k`: the shift and the bounds, each times 256.
     #[inline]
     #[target_feature(enable = "neon")]
     fn placed(v: float32x4_t, [shift, lo, hi]: [float32x4_t; 3]) -> int32x4_t {
@@ -3668,7 +3506,6 @@ mod pack {
         vshrq_n_s32::<8>(vaddq_s32(x, vdupq_n_s32(128)))
     }
 
-    /// 4 sample pairs a step from `f32` halves into 16-bit words; returns the pairs done.
     #[target_feature(enable = "neon")]
     pub(super) fn pairs16_f32(
         out: &mut [u16],
@@ -3695,7 +3532,6 @@ mod pack {
         i
     }
 
-    /// 8 pixel pairs a step from `f32` halves; returns the pairs done.
     #[target_feature(enable = "neon")]
     pub(super) fn pairs_f32(
         out: &mut [u8],
@@ -3974,18 +3810,12 @@ mod pack {
     }
 }
 
-/// The kernels of the Arm `pack` for WebAssembly's vector unit. They are unsafe as their
-/// namesakes are, whose callers they share, with nothing to keep.
 #[cfg(target_feature = "simd128")]
 #[allow(clippy::missing_safety_doc)]
 mod pack {
     use super::{Fix, fixed};
     use std::arch::wasm32::*;
 
-    /// Stores 16 pixels of three bytes, a row of `px` a component, at `at`.
-    ///
-    /// # Safety
-    /// `at` is good for 48 bytes.
     #[inline(always)]
     unsafe fn put3(at: *mut u8, [r, g, b]: [v128; 3]) {
         let a = i8x16_shuffle::<0, 16, 0, 1, 17, 0, 2, 18, 0, 3, 19, 0, 4, 20, 0, 5>(r, g);
@@ -4008,9 +3838,6 @@ mod pack {
         }
     }
 
-    /// 8 pixel pairs a step from the 16-bit halves of `C` components, a byte to a sample:
-    /// `mix` is the colour transform of a step's low or high halves and `fix` what brings
-    /// component `j` into a byte's range. Returns the pairs done.
     #[inline(always)]
     fn pairs16<const C: usize>(
         out: &mut [u8],
@@ -4047,8 +3874,6 @@ mod pack {
         n
     }
 
-    /// What brings a component within its clamp bounds and level shift `k`, both as 16-bit
-    /// vectors; bounds that are all of a byte's range are left to the packing.
     #[inline(always)]
     fn bounds(k: &[[i32; 3]]) -> ([[v128; 3]; 3], bool) {
         let mut v = [[i16x8_splat(0); 3]; 3];
@@ -4058,7 +3883,6 @@ mod pack {
         (v, k.iter().all(|k| k[1] == 0 && k[2] == 255))
     }
 
-    /// 8 pixel pairs a step from `i16` halves; returns the pairs done.
     pub(super) unsafe fn pairs_i16(
         out: &mut [u8],
         lo: &[&[i16]],
@@ -4087,8 +3911,6 @@ mod pack {
         }
     }
 
-    /// 8 pixel pairs a step from fixed halves; returns the pairs done. As on Arm, the
-    /// rounding multiply is [`fixed::mulhrs`] for the constants it is given here.
     pub(super) unsafe fn pairs_fix(
         out: &mut [u8],
         lo: &[&[Fix]],
@@ -4128,8 +3950,6 @@ mod pack {
         }
     }
 
-    /// `src` shifted up by `sh` and times `m / 2^15` into `dst`, 8 samples a step; returns
-    /// the samples done, and zero if they were all zero.
     pub(super) unsafe fn scale_fix(src: &[i16], dst: &mut [i16], sh: u32, m: i16) -> (usize, i16) {
         let m = i16x8_splat(m);
         let (src, _) = src.as_chunks::<8>();
@@ -4149,8 +3969,6 @@ mod pack {
         (8 * dst.len().min(src.len()), v128_any_true(all) as i16)
     }
 
-    /// `src` times `gain`, rounded, into 16 bits, 8 samples a step; returns the samples
-    /// done, and zero if they all came out zero.
     pub(super) unsafe fn lower_fix(src: &[f32], dst: &mut [i16], gain: f32) -> (usize, i16) {
         let gain = f32x4_splat(gain);
         let mut all = i16x8_splat(0);
@@ -4170,7 +3988,6 @@ mod pack {
         (8 * dst.len().min(src.len()), v128_any_true(all) as i16)
     }
 
-    /// Low and high samples in 32-bit lanes by turns, the first four and the last four.
     #[inline(always)]
     fn turns(l: v128, h: v128) -> (v128, v128) {
         (
@@ -4179,7 +3996,6 @@ mod pack {
         )
     }
 
-    /// 8 pixel pairs a step from `i32` halves; returns the pairs done.
     pub(super) unsafe fn pairs_i32(
         out: &mut [u8],
         lo: &[&[i32]],
@@ -4238,8 +4054,6 @@ mod pack {
         i
     }
 
-    /// 4 sample pairs a step from `i32` halves, clamped to `min..=max` and then shifted by
-    /// `whole` into 16-bit words; returns the pairs done.
     pub(super) unsafe fn pairs16_i32(
         out: &mut [u16],
         lo: &[i32],
@@ -4265,7 +4079,6 @@ mod pack {
         i
     }
 
-    /// 8 sample pairs a step from `i16` halves into 16-bit words; returns the pairs done.
     pub(super) unsafe fn pairs16_i16(
         out: &mut [u16],
         lo: &[i16],
@@ -4297,10 +4110,6 @@ mod pack {
         }
         i
     }
-    /// Stores 8 pixels of three 16-bit samples, a row of `px` a component, at `at`.
-    ///
-    /// # Safety
-    /// `at` is good for 48 bytes.
     #[inline(always)]
     unsafe fn put48(at: *mut u8, [a, b, c]: [v128; 3]) {
         let x = i16x8_shuffle::<0, 8, 0, 1, 9, 0, 2, 10>(a, b);
@@ -4320,7 +4129,6 @@ mod pack {
         }
     }
 
-    /// 16-bit samples with the high byte first when `big`.
     #[inline(always)]
     fn ordered(v: v128, big: bool) -> v128 {
         match big {
@@ -4329,8 +4137,6 @@ mod pack {
         }
     }
 
-    /// Interleaves the 16-bit samples of three rows into pixels of six bytes, the high byte
-    /// of a sample first when `big`, eight pixels a step; returns the pixels done.
     pub(super) unsafe fn weave16(out: &mut [u8], rows: [&[u16]; 3], big: bool) -> usize {
         let n = rows
             .iter()
@@ -4353,8 +4159,6 @@ mod pack {
         i
     }
 
-    /// What takes a float sample to its place, as on Arm: times 256 is exact, so the sum
-    /// with the shift is rounded once without a fused instruction.
     #[inline(always)]
     fn placed(v: v128, [shift, lo, hi]: [v128; 3]) -> v128 {
         let x = f32x4_add(f32x4_mul(v, f32x4_splat(256.0)), shift);
@@ -4363,7 +4167,6 @@ mod pack {
         i32x4_shr(i32x4_add(x, i32x4_splat(128)), 8)
     }
 
-    /// Four floats of `s`.
     #[inline(always)]
     fn floats(s: &[f32]) -> v128 {
         let s = &s[..4];
@@ -4371,7 +4174,6 @@ mod pack {
         unsafe { v128_load(s.as_ptr().cast()) }
     }
 
-    /// The inverse irreversible colour transform, each product added with one rounding.
     #[inline(always)]
     fn ict([y, cb, cr]: [v128; 3]) -> [v128; 3] {
         let m = |v: v128, k: f32, a: v128| super::dwt::fused::madd(v, f32x4_splat(k), a);
@@ -4382,8 +4184,6 @@ mod pack {
         ]
     }
 
-    /// 4 pixel pairs a step from `f32` halves of three components into pixels of three
-    /// 16-bit samples, the high byte first when `big`; returns the pairs done.
     pub(super) unsafe fn pairs48_f32(
         out: &mut [u8],
         lo: [&[f32]; 3],
@@ -4413,7 +4213,6 @@ mod pack {
         i
     }
 
-    /// 4 sample pairs a step from `f32` halves into 16-bit words; returns the pairs done.
     pub(super) unsafe fn pairs16_f32(
         out: &mut [u16],
         lo: &[f32],
@@ -4433,7 +4232,6 @@ mod pack {
         i
     }
 
-    /// 8 pixel pairs a step from `f32` halves; returns the pairs done.
     pub(super) unsafe fn pairs_f32(
         out: &mut [u8],
         lo: &[&[f32]],
@@ -4477,7 +4275,6 @@ mod pack {
     }
 }
 
-/// Interleaves the planes of `image` into `out` as [`Dst::Bytes`] would.
 pub(super) fn interleave(image: &Image, two: bool, big: bool, out: &mut Vec<u8>) {
     let comps = &image.components;
     let n = comps.len();
@@ -4508,7 +4305,6 @@ pub(super) fn interleave(image: &Image, two: bool, big: bool, out: &mut Vec<u8>)
     }
 }
 
-/// Stores sample `v` of component `j` in the interleaved pixel `px`.
 #[inline(always)]
 pub(super) fn store(px: &mut [u8], j: usize, v: i32, two: bool, big: bool) {
     let v = v as u16;
@@ -4533,7 +4329,6 @@ mod tests {
         })
     }
 
-    /// The staged path: colour transform over whole lines, then `put_row` per component.
     fn staged<T: Coef>(
         lines: &[Vec<T>],
         l: dwt::Level,
@@ -4594,7 +4389,6 @@ mod tests {
         }
     }
 
-    /// Every 251st float, and each one a step either side of a half up to 2^24.
     #[test]
     fn dropping_the_fraction_rounds_half_away() {
         let same = |x: f32| assert_eq!(half_away(x).to_bits(), x.round().to_bits(), "{x:e}");

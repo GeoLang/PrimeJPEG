@@ -1,14 +1,3 @@
-//! Deadline-ordered jobs run by the threads of the current pool: idle threads take the job
-//! with the earliest deadline, a waiting thread runs jobs itself, and threads spin for a
-//! while before they leave. A job may name a lane, one to a thread: among jobs with one
-//! deadline a thread takes its own lane's before another's, so work that shares data stays
-//! on the core that has it.
-//!
-//! Threads of the pool are called in as jobs are queued and join a run as they come free,
-//! at any time while it lasts. One that finds nothing to do leaves rather than sleep: it
-//! may have come in from inside other parallel work, a sink's for one, which waits for it.
-//! [`inside`] tells code that runs both ways which way it is running.
-
 use std::any::Any;
 use std::cell::Cell;
 use std::collections::BinaryHeap;
@@ -19,12 +8,8 @@ use std::sync::{Condvar, Mutex, MutexGuard, TryLockError};
 
 pub(crate) type Job<'a> = Box<dyn FnOnce() + Send + 'a>;
 
-/// How long a thread with nothing to run looks for a job before it sleeps: about the gap
-/// between one round of jobs and the next. Longer looking costs more than it saves on many
-/// cores, where every idle thread's looking slows the shared cache the busy ones read.
 const SPIN: std::time::Duration = std::time::Duration::from_micros(20);
 
-/// Looks for `found` to hold for `SPIN`, further apart each time; whether it came to.
 fn spin(found: impl Fn() -> bool) -> bool {
     // WebAssembly has no clock to read; there a count of rounds stands in for the time.
     let start = (!cfg!(target_family = "wasm")).then(std::time::Instant::now);
@@ -72,7 +57,6 @@ impl Ord for Entry<'_> {
 #[derive(Default)]
 struct Heap<'a> {
     jobs: BinaryHeap<Entry<'a>>,
-    /// Jobs with a lane, by lane; the caller of [`run`] has the last one.
     lanes: Vec<BinaryHeap<Entry<'a>>>,
     seq: u64,
 }
@@ -95,7 +79,6 @@ struct Queue<'a> {
     heap: Mutex<Heap<'a>>,
     queued: AtomicUsize,
     started: AtomicUsize,
-    /// Threads called in and not yet gone.
     active: AtomicUsize,
     done: AtomicUsize,
     waiting: AtomicBool,
@@ -106,10 +89,8 @@ struct Queue<'a> {
     workers: usize,
 }
 
-/// Jobs that live as long as `'a`; see [`run`].
 pub(crate) struct Pool<'p, 'a> {
     q: &'p Queue<'a>,
-    /// Calls one more thread of the rayon pool in.
     call: Option<&'p (dyn Fn() + Sync)>,
 }
 
@@ -118,14 +99,10 @@ thread_local! {
     static LANE: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Whether this thread is running a job of a pool, or the function a pool was made for.
 pub(crate) fn inside() -> bool {
     BUSY.get()
 }
 
-/// Runs `f` with a pool whose jobs run on the calling thread while it waits and on up to
-/// `workers` other threads of the current rayon pool. `f` starts at once, and the threads
-/// are called in as jobs come, for as long as it runs.
 pub(crate) fn run<'a, R>(workers: usize, f: impl FnOnce(&Pool<'_, 'a>) -> R) -> R {
     let threads = workers.min(rayon::current_num_threads().saturating_sub(1));
     let q = Queue {
@@ -170,7 +147,6 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl<'a> Pool<'_, 'a> {
-    /// Queues `job`; jobs with earlier deadlines run first, equal deadlines in queue order.
     pub(crate) fn spawn(&self, deadline: u64, job: impl FnOnce() + Send + 'a) {
         self.push(deadline, [(None, Box::new(job) as Job<'a>)].into_iter());
     }
@@ -195,7 +171,6 @@ impl<'a> Pool<'_, 'a> {
         }
     }
 
-    /// Runs queued jobs on this thread until `ready` holds; a panicking job panics here.
     pub(crate) fn wait(&self, ready: impl Fn() -> bool) {
         let q = self.q;
         q.settle(&|| ready() || lock(&q.panic).is_some());
@@ -203,18 +178,13 @@ impl<'a> Pool<'_, 'a> {
     }
 }
 
-/// Jobs that may borrow what lives for `'s` and queue more of their own; see
-/// [`Pool::scope`].
 pub(crate) struct Scope<'p, 's, 'a> {
     pool: Pool<'p, 'a>,
     left: AtomicUsize,
-    /// Invariant in `'s`, so that what the jobs borrow lives for the whole of the scope.
     life: PhantomData<fn(&'s ()) -> &'s ()>,
 }
 
 impl<'a> Pool<'_, 'a> {
-    /// Runs `f` with a scope whose jobs may borrow what outlives this call and queue more
-    /// jobs through it; returns once `f` and every job of the scope have finished.
     pub(crate) fn scope<'s, R>(&self, f: impl FnOnce(&Scope<'_, 's, 'a>) -> R) -> R {
         let s = Scope {
             pool: Pool {
@@ -232,7 +202,6 @@ impl<'a> Pool<'_, 'a> {
 }
 
 impl<'s, 'a> Scope<'_, 's, 'a> {
-    /// Queues `job` with `deadline`, in `lane` if it names one; see [`Pool::spawn`].
     pub(crate) fn spawn(
         &self,
         deadline: u64,
@@ -259,9 +228,6 @@ impl<'s, 'a> Scope<'_, 's, 'a> {
 }
 
 impl<'a> Queue<'a> {
-    /// The job this thread runs next: one with the earliest deadline, from its own lane
-    /// if one is there, else one without a lane, else another lane's. None while another
-    /// thread has the queue: the caller looks again rather than sleep on the lock.
     fn pop(&self) -> Option<Job<'a>> {
         if self.queued.load(SeqCst) == 0 {
             return None;
@@ -299,7 +265,6 @@ impl<'a> Queue<'a> {
         }
     }
 
-    /// Runs jobs on a thread called in, until it finds none for a while.
     fn serve(&self) {
         // A thread already in a run, this one or another, stays with it.
         if self.stop.load(SeqCst) || BUSY.replace(true) {

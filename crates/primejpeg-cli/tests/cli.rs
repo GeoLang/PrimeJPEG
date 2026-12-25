@@ -266,11 +266,10 @@ fn decoded_formats_encode_back_to_the_same_image() {
             ("d.btf", &[]),
             ("e.png", &[]),
             ("h.bmp", &[]),
-            ("i.tga", &[]),
             ("j.pam", &[]),
             ("k.pfm", &[]),
         ] {
-            if bits == "16" && (out.ends_with("bmp") || out.ends_with("tga")) {
+            if bits == "16" && out.ends_with("bmp") {
                 continue;
             }
             let float = ["--float-range", "0,1", "--float-bits", bits];
@@ -640,7 +639,6 @@ fn new_formats_and_raw_layouts_round_trip() {
     let back = s.path("back.ppm");
     for (out, decode, encode) in [
         ("a.bmp", &[][..], &[][..]),
-        ("b.tga", &[], &[]),
         ("c.pam", &[], &[]),
         ("d.pfm", &[], &["--float-range", "0,1", "--float-bits", "8"]),
         (

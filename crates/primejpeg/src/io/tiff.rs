@@ -1,5 +1,3 @@
-//! TIFF and BigTIFF reader and writer.
-
 use super::rows::RowSource;
 use super::{Metadata, Palette, Raster, Samples, Source, Tag, samples, stored};
 use crate::decode::simd::wide;
@@ -8,10 +6,8 @@ use crate::error::{Error, Result};
 use crate::jp2::Resolution;
 use rayon::prelude::*;
 
-/// GeoTIFF tag numbers carried through encoding.
 pub const GEO_TAGS: [u16; 8] = [33550, 33922, 34264, 34735, 34736, 34737, 42112, 42113];
 
-/// A directory entry: its tag, field type and count, and the bytes of its values wherever they lie.
 struct Entry<'a> {
     tag: u16,
     kind: u16,
@@ -20,7 +16,6 @@ struct Entry<'a> {
 }
 
 #[derive(Clone, Copy)]
-/// The file's byte order.
 struct Order {
     le: bool,
 }
@@ -42,7 +37,6 @@ impl Order {
     }
 }
 
-/// Bytes of one value of a field type; zero for a type that is not known.
 fn type_size(kind: u16) -> usize {
     match kind {
         1 | 2 | 6 | 7 => 1,
@@ -53,7 +47,6 @@ fn type_size(kind: u16) -> usize {
     }
 }
 
-/// Bytes of the numbers a value is made of: a rational is two of four.
 fn element_size(kind: u16) -> usize {
     match kind {
         5 | 10 => 4,
@@ -72,7 +65,6 @@ fn unsupported(detail: impl Into<String>) -> Error {
     }
 }
 
-/// The first directory of a TIFF or BigTIFF file.
 fn entries(data: &[u8]) -> Result<(Order, Vec<Entry<'_>>)> {
     let o = match data.get(0..2) {
         Some(b"II") => Order { le: true },
@@ -124,7 +116,6 @@ fn entries(data: &[u8]) -> Result<(Order, Vec<Entry<'_>>)> {
     Ok((o, out))
 }
 
-/// An entry's values as whole numbers.
 fn values(o: Order, e: &Entry) -> Result<Vec<u64>> {
     let size = type_size(e.kind);
     if !matches!(e.kind, 1 | 3 | 4 | 16) {
@@ -135,7 +126,6 @@ fn values(o: Order, e: &Entry) -> Result<Vec<u64>> {
         .collect()
 }
 
-/// Undoes TIFF's LZW, up to `limit` bytes.
 fn lzw(src: &[u8], limit: usize) -> Result<Vec<u8>> {
     let mut out: Vec<u8> = Vec::with_capacity(limit);
     let mut table: Vec<(usize, usize)> = Vec::new();
@@ -184,7 +174,6 @@ fn lzw(src: &[u8], limit: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Undoes PackBits, up to `limit` bytes.
 fn packbits(src: &[u8], limit: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(limit);
     let mut i = 0;
@@ -215,7 +204,6 @@ pub(crate) fn deflate(src: &[u8]) -> Vec<u8> {
     miniz_oxide::deflate::compress_to_vec_zlib(src, 6)
 }
 
-/// How a sample is stored: its bits, the bytes they take, and whether it is a float or signed.
 struct Layout {
     bits: u8,
     bytes: usize,
@@ -223,9 +211,6 @@ struct Layout {
     signed: bool,
 }
 
-/// What the directory says of the picture's data: its size and samples, how they are compressed and
-/// predicted, and where the strips or tiles lie. `per` is the samples a pixel has in one plane,
-/// `planes` how many planes there are.
 struct Plan {
     o: Order,
     width: usize,
@@ -248,7 +233,6 @@ struct Plan {
     counts: Vec<u64>,
 }
 
-/// Reads the layout tags, refusing what is not decoded.
 fn plan(o: Order, list: &[Entry]) -> Result<Plan> {
     let find = |tag: u16| list.iter().find(|e| e.tag == tag);
     let all = |tag: u16| find(tag).map(|e| values(o, e)).transpose();
@@ -329,7 +313,6 @@ fn plan(o: Order, list: &[Entry]) -> Result<Plan> {
 }
 
 impl Plan {
-    /// Every strip or tile lies within the file.
     fn check(&self, data: &[u8]) -> Result<()> {
         let ratio = match self.compression {
             1 => 1,
@@ -345,7 +328,6 @@ impl Plan {
         )
     }
 
-    /// Rows of strip or tile row `ty`: a tile is always whole, the last strip may be short.
     fn rows(&self, ty: usize) -> usize {
         if self.tiled {
             self.ch
@@ -354,8 +336,6 @@ impl Plan {
         }
     }
 
-    /// The samples of one strip or tile of plane `p`: decompressed, the predictor undone, and
-    /// unpacked to a number each.
     fn chunk(&self, data: &[u8], p: usize, ty: usize, tx: usize) -> Result<Vec<u32>> {
         let (cw, per, l) = (self.cw, self.per, &self.layout);
         let k = (p * self.down + ty) * self.across + tx;
@@ -424,7 +404,6 @@ impl Plan {
         Ok(samples)
     }
 
-    /// Writes a chunk's samples where they belong in the components, from row `y0` of `out`.
     fn place(
         &self,
         s: &[u32],
@@ -461,7 +440,6 @@ impl Plan {
         }
     }
 
-    /// Names what the samples beyond the colours are: alpha, or plain extra channels.
     fn extras(&self, list: &[Entry], r: &mut Raster) -> Result<()> {
         let o = self.o;
         let extra = list
@@ -498,7 +476,6 @@ impl Plan {
     }
 }
 
-/// Reads the first image of a TIFF or BigTIFF file.
 pub fn read(data: &[u8]) -> Result<Raster> {
     let (o, list) = entries(data)?;
     let p = plan(o, &list)?;
@@ -597,7 +574,6 @@ pub fn read(data: &[u8]) -> Result<Raster> {
     Ok(r)
 }
 
-/// Strip-organised integer TIFF rows decoded a strip at a time.
 pub struct Rows {
     data: Source,
     plan: Plan,
@@ -614,8 +590,6 @@ impl std::fmt::Debug for Rows {
 }
 
 impl Rows {
-    /// Reads the header of `data`; `None` when the file needs a whole read: tiles, palettes,
-    /// inverted grey, float or 32-bit samples.
     pub fn new(data: Source) -> Result<Option<Rows>> {
         let (o, list) = entries(&data)?;
         let plan = plan(o, &list)?;
@@ -643,7 +617,6 @@ impl Rows {
         }))
     }
 
-    /// Layout, colours, alpha and metadata of the image; component data is empty.
     pub fn raster(&self) -> &Raster {
         &self.header
     }
@@ -704,7 +677,6 @@ impl RowSource for Rows {
     }
 }
 
-/// Resolution, profile and the metadata blocks the directory carries.
 fn meta(o: Order, list: &[Entry]) -> Metadata {
     let bytes = |tag: u16| list.iter().find(|e| e.tag == tag).map(|e| e.bytes.to_vec());
     let rational = |tag: u16| -> Option<f64> {
@@ -744,7 +716,6 @@ fn comp(width: usize, height: usize, precision: u8, signed: bool, data: Vec<i32>
     }
 }
 
-/// `n` samples of `bits` bits each from a packed row, first bit highest.
 fn unpack(row: &[u8], n: usize, bits: u8) -> impl Iterator<Item = u32> + '_ {
     let bits = bits as usize;
     (0..n).map(move |i| {
@@ -755,7 +726,6 @@ fn unpack(row: &[u8], n: usize, bits: u8) -> impl Iterator<Item = u32> + '_ {
     })
 }
 
-/// A stored sample as the value coded: sign-extended where signed, a float's bits as they are.
 fn convert(l: &Layout, v: u32) -> Result<i32> {
     let up = 32 - l.bits as u32;
     Ok(match (l.float, l.signed, l.bytes) {
@@ -768,7 +738,6 @@ fn convert(l: &Layout, v: u32) -> Result<i32> {
     })
 }
 
-/// Streams a TIFF or BigTIFF stripe by stripe.
 #[derive(Debug)]
 pub struct Writer<W> {
     out: W,
@@ -786,9 +755,6 @@ pub struct Writer<W> {
 }
 
 impl<W: std::io::Write + std::io::Seek> Writer<W> {
-    /// Plans `height` rows of channels like those of `first`; `compress` uses Deflate, `bigtiff`
-    /// the 64-bit format, which is also used when the samples reach 4 GB, and `packed` stores
-    /// unsigned integers of other than 8 or 16 bits at their own depth.
     pub fn new(
         mut out: W,
         first: &Raster,
@@ -913,7 +879,6 @@ impl<W: std::io::Write + std::io::Seek> Writer<W> {
         Ok(())
     }
 
-    /// Appends the rows of `stripe`.
     pub fn rows(&mut self, stripe: &Raster) -> Result<()> {
         let comps = &stripe.image.components;
         let (w, h, b) = (
@@ -950,7 +915,6 @@ impl<W: std::io::Write + std::io::Seek> Writer<W> {
         Ok(())
     }
 
-    /// Writes the last strip and the directory, and returns the sink.
     pub fn finish(mut self) -> Result<W> {
         if self.rows > 0 {
             self.strip()?;
@@ -1027,7 +991,6 @@ impl<W: std::io::Write + std::io::Seek> Writer<W> {
     }
 }
 
-/// Writes a row of pixels at `bits` bits a sample, packed with no padding between samples.
 fn pack_bits(row: &mut [u8], comps: &[Component], at: usize, bits: usize) {
     let (mut acc, mut n, mut o) = (0u32, 0, 0);
     for x in at..at + comps[0].width as usize {
@@ -1047,7 +1010,6 @@ fn pack_bits(row: &mut [u8], comps: &[Component], at: usize, bits: usize) {
 }
 
 #[inline(always)]
-/// Writes a row of pixels at `b` bytes a sample.
 fn pack(row: &mut [u8], comps: &[Component], at: usize, b: usize) {
     let w = row.len() / comps.len() / b;
     let src = |c: usize| &comps[c].data[at..at + w];
@@ -1089,7 +1051,6 @@ fn pack(row: &mut [u8], comps: &[Component], at: usize, b: usize) {
     }
 }
 
-/// Writes a TIFF; `compress` uses Deflate, `bigtiff` the 64-bit format, `packed` keeps odd depths.
 pub fn write(r: &Raster, compress: bool, bigtiff: bool, packed: bool) -> Result<Vec<u8>> {
     let height = r.uniform("TIFF output")?.height;
     let mut w = Writer::new(

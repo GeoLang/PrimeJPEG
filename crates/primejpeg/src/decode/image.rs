@@ -1,5 +1,3 @@
-//! Whole-image decoding: dequantization, inverse transforms and tile assembly.
-
 use super::dwt::{self, Kernel, Lifting, Rows};
 use super::fixed::{self, Fix};
 use super::geom::{self, Band, Orientation, Rect, Resolution, Synth, ceil_shift};
@@ -14,30 +12,20 @@ use crate::error::{Error, Result};
 use rayon::prelude::*;
 use std::borrow::Cow;
 
-/// One decoded component.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Component {
-    /// Width in samples.
     pub width: u32,
-    /// Height in samples.
     pub height: u32,
-    /// Precision in bits.
     pub precision: u8,
-    /// Samples are signed.
     pub signed: bool,
-    /// Samples in raster order.
     pub data: Vec<i32>,
 }
 
-/// Decoded components.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
-    /// Components in codestream order.
     pub components: Vec<Component>,
 }
 
-/// The quantisation of component `c` in a tile: the nearest of the tile's QCC, the tile's QCD, the
-/// main header's QCC and its QCD (T.800 A.6.4, A.6.5).
 fn quantization<'a>(cs: &'a Codestream, tile: &Tile, c: usize) -> &'a Quantization {
     let parts: Vec<_> = cs.parts(tile.index).collect();
     let c16 = c as u16;
@@ -49,7 +37,6 @@ fn quantization<'a>(cs: &'a Codestream, tile: &Tile, c: usize) -> &'a Quantizati
         .unwrap_or_else(|| cs.main.qcd.as_ref().expect("QCD checked during parse"))
 }
 
-/// The region-of-interest shift of component `c`, from the tile's RGN or the main header's.
 fn roi_shift(cs: &Codestream, tile: &Tile, c: usize) -> u32 {
     let c16 = c as u16;
     cs.parts(tile.index)
@@ -58,8 +45,6 @@ fn roi_shift(cs: &Codestream, tile: &Tile, c: usize) -> u32 {
         .map_or(0, |r| r.shift as u32)
 }
 
-/// Exponent and mantissa of `band`'s quantisation step; a derived step is worked out from the LL
-/// band's (T.800 Equation E-5).
 fn step(q: &Quantization, band: &Band, ll_n2: u32) -> (f64, u16) {
     match q.style {
         QuantStyle::ScalarDerived => {
@@ -79,11 +64,6 @@ fn step(q: &Quantization, band: &Band, ll_n2: u32) -> (f64, u16) {
     }
 }
 
-/// Leaves the code-blocks of `tile` the coding passes that matter at the codestream's
-/// tolerance, for a decode without its `reduce` highest levels. A bit-plane is left out
-/// where the error its loss spreads over the picture, the subband's step at that plane
-/// times the weight of the subband's synthesis, stays under the tolerance. An HT block's
-/// cleanup pass codes all its planes at once, so it loses whole passes instead.
 pub(super) fn tolerate(cs: &Codestream, tile: &mut Tile, reduce: u32) {
     if cs.tolerance.is_nan() || cs.tolerance <= 0.0 {
         return;
@@ -173,13 +153,9 @@ pub(crate) fn atk_kernel(cs: &Codestream, tile: u32, transform: u8) -> Result<Ke
 }
 
 #[derive(Debug, Clone)]
-/// The samples of a band or of a component on its way out, in the arithmetic its route uses:
-/// integers for reversible data, else doubles, floats or 16-bit fixed point.
 pub(super) enum Samples {
     Int(Vec<i32>),
-    /// Reversible samples of components of 30 bits and more, whose coefficients outgrow 32.
     Long(Vec<i64>),
-    /// Reversible samples that synthesis keeps within 16 bits.
     Short(Vec<i16>),
     Float(Vec<f64>),
     Single(Vec<f32>),
@@ -234,8 +210,6 @@ impl Samples {
     }
 }
 
-/// The raster places of a block's samples in the order the passes scan them: columns of four down
-/// each stripe.
 pub(crate) fn scan_order(w: usize, h: usize) -> Vec<usize> {
     let mut out = Vec::with_capacity(w * h);
     for y0 in (0..h).step_by(4) {
@@ -248,8 +222,6 @@ pub(crate) fn scan_order(w: usize, h: usize) -> Vec<usize> {
     out
 }
 
-/// Reconstructs a trellis-coded index and moves the trellis on (T.801 D.4): the state says which of
-/// the two union quantisers the index belongs to.
 pub(crate) fn tcq_value(state: &mut usize, q: i64, delta: f64) -> f64 {
     const NEXT: [[usize; 2]; 8] = [
         [0, 4],
@@ -275,7 +247,6 @@ pub(crate) fn tcq_value(state: &mut usize, q: i64, delta: f64) -> f64 {
     (level - level.signum() * r) * delta
 }
 
-/// What decoding the code-blocks of one band needs beside the blocks themselves.
 pub(crate) struct BandDecode<'a> {
     pub(super) band: &'a Band,
     pub(super) bytes: &'a [u8],
@@ -287,15 +258,12 @@ pub(crate) struct BandDecode<'a> {
 }
 
 #[derive(Clone, Copy)]
-/// A band's bit-planes `mb` (T.800 Equation E-2), its step size and its deadzone.
 pub(crate) struct BlockDecode {
     pub(crate) mb: u32,
     pub(crate) delta: f64,
     pub(crate) nz: f64,
 }
 
-/// Decodes a block to samples of its band: entropy decoding, the region-of-interest shift undone,
-/// and dequantisation to the mid-point of what was not decoded.
 fn decode_codeblock(
     tc: &TileComponent,
     cb: &CodeBlock,
@@ -376,18 +344,15 @@ fn decode_codeblock(
     }
 }
 
-/// A sample type a whole band is decoded in, and its place in [`Samples`].
 pub(super) trait Whole: Coef + 'static {
     fn take(s: Samples) -> Option<Vec<Self>>;
     fn wrap(v: Vec<Self>) -> Samples;
     fn vec(s: &Samples) -> Option<&[Self]>;
-    /// The level buffers of this type that the thread keeps; see [`level`].
     fn kept() -> Option<&'static Kept<Self>> {
         None
     }
 }
 
-/// Level buffers a thread is done with, kept for the next small tile it decodes.
 pub(super) type Kept<T> = std::thread::LocalKey<std::cell::RefCell<Vec<Vec<T>>>>;
 
 thread_local! {
@@ -396,14 +361,9 @@ thread_local! {
     static SINGLES: std::cell::RefCell<Vec<Vec<f32>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Bytes of the largest level buffer a thread keeps, that of a tile decoded whole because it
-/// is small, and bytes of all it keeps of one type: three components of such a tile.
 const KEEP: usize = 1 << 18;
 const KEPT: usize = 1 << 20;
 
-/// A level buffer of `n` zero samples: one this thread kept, where it has one that large.
-/// A picture of many small tiles asks for the same few buffers for every tile, and an
-/// allocator that maps each afresh has every page of them faulted in again.
 fn level<T: Whole>(n: usize) -> Vec<T> {
     let held = T::kept().and_then(|k| {
         k.with_borrow_mut(|k| {
@@ -421,7 +381,6 @@ fn level<T: Whole>(n: usize) -> Vec<T> {
     }
 }
 
-/// Keeps `v` for [`level`], if it is small and there is room.
 fn keep<T: Whole>(v: Vec<T>) {
     let bytes = v.capacity() * size_of::<T>();
     if let Some(k) = T::kept().filter(|_| (1..=KEEP).contains(&bytes)) {
@@ -434,7 +393,6 @@ fn keep<T: Whole>(v: Vec<T>) {
     }
 }
 
-/// [`keep`] of the samples of a component that has been written out.
 fn keep_samples(s: Samples) {
     match s {
         Samples::Short(v) => keep(v),
@@ -585,7 +543,6 @@ impl Whole for f64 {
     }
 }
 
-/// The bit-planes and step size of a band (T.800 Equations E-2 and E-3).
 pub(crate) fn block_decode(d: &BandDecode) -> BlockDecode {
     let band = d.band;
     let (eps, mu) = step(d.q, band, d.ll_n2);
@@ -596,9 +553,6 @@ pub(crate) fn block_decode(d: &BandDecode) -> BlockDecode {
     }
 }
 
-/// `b` with the scaling of irreversible synthesis in its step, as [`dwt::Bands::scaled`]
-/// has band rows carry it. The step is rounded to what a sample holds, so that paths that
-/// multiply in more precision and then round give the same samples as those that do not.
 pub(super) fn folded<T: dwt::Fast>(mut b: BlockDecode, band: &Band) -> BlockDecode {
     match band.orientation {
         Orientation::Ll => b.delta = T::held(b.delta * T::GAIN),
@@ -634,7 +588,6 @@ fn decode_into<T: Whole>(
     });
 }
 
-/// A code-block and where it goes: the rows, the place in them, and how its band decodes.
 type Spot<'r, T> = (
     &'r CodeBlock,
     (usize, usize),
@@ -643,8 +596,6 @@ type Spot<'r, T> = (
     &'r BlockDecode,
 );
 
-/// Decodes code-blocks into their places a few to a task, those [`emit`] would take
-/// through the HT decoder through [`ht::with_decoded_run`] where that runs.
 fn decode_all<T: Whole>(tc: &TileComponent, jobs: &[Spot<T>]) {
     let each = jobs.iter().map(|j| samples(j.0.rect)).sum::<usize>() / jobs.len().max(1);
     let style = tc.coding.block_style;
@@ -738,21 +689,13 @@ fn decode_band(tc: &TileComponent, r: usize, bi: usize, d: &BandDecode, long: bo
     }
 }
 
-/// A tile-component's levels as the fast synthesis takes them: one split into four bands
-/// each.
 pub(super) struct Plan {
-    /// The resolution whose samples are the lowest band: 0, or the last of the lowest ones
-    /// that hold no sample, under levels whose low halves are empty.
     pub(super) first: usize,
     pub(super) levels: Vec<dwt::Level>,
     pub(super) crops: Vec<(usize, usize)>,
     pub(super) quads: Vec<[usize; 3]>,
 }
 
-/// The levels of `resolutions` as one split each into four bands, or with `one_way` also into
-/// two bands across or down (Part 2). Levels too small for all of them, down to a single
-/// sample, are planned as well: synthesis takes their lines of one sample as they are or
-/// halves them.
 fn plan(resolutions: &[Resolution], one_way: bool) -> Option<Plan> {
     let first = resolutions
         .iter()
@@ -897,8 +840,6 @@ impl Plan {
     }
 }
 
-/// Decodes the bands of a window and synthesises them level by level in `T`. The last level is left
-/// to the caller where its rows can go straight into the output.
 fn reconstruct_fast<T: Whole>(
     k: &Coding,
     p: &Plan,
@@ -949,8 +890,6 @@ fn reconstruct_fast<T: Whole>(
     (T::wrap(top), last)
 }
 
-/// [`reconstruct_fast`] of irreversible data with the last levels in 16-bit fixed point, as
-/// stripes have them: every sample comes out the same either way.
 fn reconstruct_fixed(k: &Coding, p: &Plan, window: &[Resolution]) -> (Samples, Option<dwt::Level>) {
     let window = &window[p.first..];
     let sizes = p.sizes(window[0].bands[0].rect);
@@ -1053,20 +992,14 @@ fn reconstruct_fixed(k: &Coding, p: &Plan, window: &[Resolution]) -> (Samples, O
     (Samples::Fixed(top), last)
 }
 
-/// Whether the last levels of a component's irreversible synthesis are in 16-bit fixed
-/// point: samples are shallow enough for it and plainly quantised, the vector unit is
-/// there, and the caller has not asked for floating point throughout.
 pub(super) fn fixed_point(cs: &Codestream, k: &Coding) -> bool {
     k.kernel == Kernel::Irr97 && sixteen(cs, k)
 }
 
-/// Whether the samples of `k`, a coding of the irreversible 5/3 kernel, are lifted in 16-bit
-/// fixed point.
 pub(super) fn fixed_53(cs: &Codestream, k: &Coding) -> bool {
     k.kernel.irr53() && sixteen(cs, k)
 }
 
-/// Whether a lossy coding of `cs` is decoded in 16-bit fixed point where its kernel allows.
 fn sixteen(cs: &Codestream, k: &Coding) -> bool {
     !cs.precise
         && k.single
@@ -1080,8 +1013,6 @@ fn sixteen(cs: &Codestream, k: &Coding) -> bool {
         && fixed::vectors()
 }
 
-/// A component whose last level may not be synthesised yet: `need` is the part of it that is
-/// wanted.
 pub(super) struct Lazy {
     pub(super) samples: Samples,
     pub(super) rect: Rect,
@@ -1089,8 +1020,6 @@ pub(super) struct Lazy {
     pub(super) need: Rect,
 }
 
-/// Finishes a component: its last level if that is still to do, and the cut to what is wanted.
-/// 16-bit samples stay as they are where `short` says what comes next takes them so.
 fn settle(l: Lazy, short: bool) -> (Samples, Rect) {
     fn finish<T: dwt::Fast>(v: Vec<T>, level: Option<dwt::Level>, from: Rect, to: Rect) -> Vec<T> {
         let Some(lv) = level else {
@@ -1143,8 +1072,6 @@ fn cut<T: Copy>(v: Vec<T>, from: Rect, to: Rect) -> Vec<T> {
         .collect()
 }
 
-/// How one tile-component is coded: its bands, wavelet, quantisation and precision, and the
-/// resolutions kept.
 pub(crate) struct Coding<'a> {
     pub(crate) tc: &'a TileComponent,
     pub(super) bytes: &'a [u8],
@@ -1155,10 +1082,7 @@ pub(crate) struct Coding<'a> {
     pub(super) precision: i32,
     pub(super) ll_n2: u32,
     pub(super) single: bool,
-    /// Reversible coefficients are lifted in 64 bits, as components of 30 bits and more need.
     pub(super) long: bool,
-    /// Single sample overlap (T.801 I.3): the kernel's lifting steps and the cells' width and
-    /// height in the tile-component.
     pub(super) sso: Option<(Lifting, u32, u32)>,
 }
 
@@ -1222,11 +1146,6 @@ impl<'a> Coding<'a> {
         Some((need, Cow::Owned(res)))
     }
 
-    /// The plan of the fast synthesis for `window`, where its kernel has one: the
-    /// irreversible 5/3 kernel in single precision only, and levels split one way for
-    /// kernels without scaling. The 9/7 kernel's scaling is folded into the bands as for
-    /// levels split both ways. Without `whole`, for decoding in lines, the last level splits
-    /// across, as the output takes its rows.
     fn fast(&self, window: &[Resolution], whole: bool) -> Option<Plan> {
         if self.sso.is_some() {
             return None;
@@ -1259,9 +1178,6 @@ impl<'a> Coding<'a> {
     }
 }
 
-/// Decodes the part of a component that `area` needs; `fix` takes the last level of
-/// irreversible data in 16-bit fixed point where a level is there to take.
-/// `mct` says the reversible colour transform follows, which adds to what samples reach.
 fn decode_component(k: &Coding, area: Rect, fix: bool, mct: bool) -> Lazy {
     let Some((need, window)) = k.window(area) else {
         return Lazy {
@@ -1314,8 +1230,6 @@ fn decode_component(k: &Coding, area: Rect, fix: bool, mct: bool) -> Lazy {
     }
 }
 
-/// Every band of `window` decoded and synthesised in one piece, by the general procedure:
-/// integers for reversible data, else floats.
 fn whole(k: &Coding, window: &[Resolution]) -> (Samples, Rect) {
     let (tc, reversible) = (k.tc, k.kernel.reversible());
     let fast = matches!(k.kernel, Kernel::Rev53 | Kernel::Irr97);
@@ -1389,7 +1303,6 @@ fn whole(k: &Coding, window: &[Resolution]) -> (Samples, Rect) {
     }
 }
 
-/// The reversible part of [`whole`], in integers of type `T`.
 fn whole_int<T: Whole + dwt::Int>(
     k: &Coding,
     window: &[Resolution],
@@ -1418,20 +1331,14 @@ fn whole_int<T: Whole + dwt::Int>(
     )
 }
 
-/// Synthesis of one line whose first sample is at the given coordinate.
 type Line<'a, T> = &'a dyn Fn(&mut [T], u32);
 
-/// Synthesis down the columns of rows of a given width, where a kernel has that form.
 type Down<'a, T> = &'a dyn Fn(&mut [T], usize, u32) -> bool;
 
-/// Single sample overlap synthesis of one line: its first coordinate and its cell size.
 type SsoLine<'a, T> = &'a dyn Fn(&mut [T], u32, u32);
 
-/// Single sample overlap synthesis, and the cell sizes of each resolution.
 type SsoCells<'a, T> = Option<(SsoLine<'a, T>, &'a [(u32, u32)])>;
 
-/// The single sample overlap cells of a Part 2 coding style (T.801 Table A.11): their width
-/// and height, when it is used.
 pub(crate) fn sso_cells(sso: u16) -> Result<Option<(u32, u32)>> {
     if sso & 0x0800 != 0 {
         return Err(Error::Unsupported {
@@ -1442,9 +1349,6 @@ pub(crate) fn sso_cells(sso: u16) -> Result<Option<(u32, u32)>> {
     Ok((sso & 0x8000 != 0).then(|| (1 << (sso & 0xF), 1 << (sso >> 4 & 0xF))))
 }
 
-/// The cell width and height of the single sample overlap at each resolution of `tc`, lowest
-/// first: the cells of the tile-component halve with each split that halves their direction
-/// (T.801 I.3.2.1).
 fn cell_sizes(tc: &TileComponent, xc: u32, yc: u32) -> Vec<(u32, u32)> {
     let mut out = vec![(xc, yc); tc.resolutions.len()];
     let (mut x, mut y) = (xc, yc);
@@ -1512,7 +1416,6 @@ fn synth_node<T: dwt::Fast>(
     }
 }
 
-/// The general route: any decomposition Part 2 allows, a node at a time.
 fn reconstruct<T: dwt::Fast>(
     res: &[Resolution],
     mut bands: Vec<Vec<Vec<T>>>,
@@ -1540,7 +1443,6 @@ fn reconstruct<T: dwt::Fast>(
     cur
 }
 
-/// A component of the output: its size and corner in an area at a reduced size, its depth and sign.
 #[derive(Clone)]
 pub(super) struct OutputSpec {
     pub(super) width: u32,
@@ -1594,8 +1496,6 @@ fn mco_stages<'a>(cs: &'a Codestream, headers: &[&'a HeaderParams]) -> Option<&'
         .or(cs.main.part2.mco.as_ref())
 }
 
-/// The codestream component an output component is made from, through the multi-component
-/// transform's stages.
 fn source_component(cs: &Codestream, mut j: usize) -> usize {
     if let Some(stages) = mco_stages(cs, &[]) {
         for &stage in stages.iter().rev() {
@@ -1633,7 +1533,6 @@ fn reduced_shifts(cs: &Codestream, c: usize, reduce: u32) -> (u32, u32) {
         .fold((0, 0), |(a, b), (x, y)| (a + x, b + y))
 }
 
-/// The components a decode of `area` at `reduce` gives.
 pub(super) fn output_specs(cs: &Codestream, reduce: u32, area: Rect) -> Vec<OutputSpec> {
     let siz = &cs.siz;
     let cbd = cs.main.part2.cbd.as_ref().filter(|_| siz.is_part2());
@@ -1683,7 +1582,6 @@ fn find_nlt<'a>(cs: &'a Codestream, headers: &[&'a HeaderParams], j: usize) -> O
     .find_map(|(list, want)| list.iter().find(|n| n.component == want).copied())
 }
 
-/// The least and greatest value of a sample.
 fn range(precision: u8, signed: bool) -> (i64, i64) {
     let p = precision.clamp(1, 38) as u32;
     if signed {
@@ -1702,7 +1600,6 @@ fn nominal(precision: u8, signed: bool) -> f64 {
     }
 }
 
-/// Binary complement to sign-magnitude (T.801 K.2.3) of a sample of `b` bits.
 fn sign_magnitude(y: f64, b: u8, signed: bool) -> f64 {
     if y < 0.0 && signed {
         (-(2f64.powi(b.clamp(1, 38) as i32 - 1)) - y - 1.0).min(-1.0)
@@ -1711,7 +1608,6 @@ fn sign_magnitude(y: f64, b: u8, signed: bool) -> f64 {
     }
 }
 
-/// A non-linear point transform applied to one sample (T.801 Annex K).
 fn apply_nlt(n: &Nlt, y: f64, by: u8, sy: bool) -> f64 {
     match &n.kind {
         NltKind::None => y,
@@ -1990,7 +1886,6 @@ fn apply_collection(
     }
 }
 
-/// A component's samples and the rectangle they cover, once it is decoded.
 type Plane = Option<(Samples, Rect)>;
 
 fn apply_mct(
@@ -2049,7 +1944,6 @@ fn apply_mct(
     Ok(cur)
 }
 
-/// Width and height of each decoded component of `area` at `reduce`.
 pub fn sizes(cs: &Codestream, reduce: u32, area: Rect) -> Vec<(u32, u32)> {
     output_specs(cs, reduce, area)
         .iter()
@@ -2057,7 +1951,6 @@ pub fn sizes(cs: &Codestream, reduce: u32, area: Rect) -> Vec<(u32, u32)> {
         .collect()
 }
 
-/// The samples of an output, refused where they are more than the decoder makes.
 pub(super) fn limit(specs: &[OutputSpec]) -> Result<u64> {
     let total: u64 = specs.iter().map(|s| s.width as u64 * s.height as u64).sum();
     if total > super::MAX_SAMPLES {
@@ -2069,8 +1962,6 @@ pub(super) fn limit(specs: &[OutputSpec]) -> Result<u64> {
     Ok(total)
 }
 
-/// Decodes the reference-grid `area` at `reduce`; only code-blocks that reach it are decoded.
-/// Unless `cs.strict`, damaged packets and tiles are skipped and returned as warnings.
 pub fn decode(
     cs: &Codestream,
     data: &[u8],
@@ -2094,9 +1985,6 @@ pub fn decode(
     Ok((image, warnings))
 }
 
-/// Decodes the reference-grid `area` at `reduce` straight into caller-owned component `planes`
-/// matching the component specs returned for `(cs, reduce, area)`, skipping intermediate row
-/// buffers and copies.
 pub fn decode_planes(
     cs: &Codestream,
     data: &[u8],
@@ -2123,8 +2011,6 @@ pub fn decode_planes(
     crate::parallel(|| stream_planes(cs, data, reduce, area, &specs, planes))
 }
 
-/// Decodes like [`decode`], handing `sink` bands of whole rows from top to bottom; each band
-/// holds the next rows of every component.
 pub fn decode_stripes(
     cs: &Codestream,
     data: &[u8],
@@ -2135,9 +2021,6 @@ pub fn decode_stripes(
     crate::parallel(|| stream(cs, data, reduce, area, None, &mut |o| sink(&mut o.image)))
 }
 
-/// Decodes like [`decode_stripes`] straight to interleaved samples, one byte each up to 8 bits
-/// of precision, else two, big-endian when `big`; `sink` takes bands of whole rows. Meant for
-/// one or three unsigned components of one size and depth that render as they are.
 pub fn decode_bytes_stripes(
     cs: &Codestream,
     data: &[u8],
@@ -2149,8 +2032,6 @@ pub fn decode_bytes_stripes(
     crate::parallel(|| stream(cs, data, reduce, area, Some(big), &mut |o| sink(&o.bytes)))
 }
 
-/// A tile ready to decode: each component's coding, the headers that apply, and the transforms
-/// across components that follow.
 pub(super) struct Prep<'a> {
     pub(super) tile: &'a Tile,
     pub(super) codings: Vec<Coding<'a>>,
@@ -2240,8 +2121,6 @@ impl<'a> Prep<'a> {
         self.put(cs, lazy, specs, out)
     }
 
-    /// [`Prep::finish`] into rows of interleaved 8-bit pixels, which [`fuse_bytes`] must be
-    /// able to write: where it is not, the decoded components come back for [`Prep::put`].
     pub(super) fn finish_bytes(
         &self,
         cs: &Codestream,
@@ -2259,8 +2138,6 @@ impl<'a> Prep<'a> {
         Ok(Some(lazy))
     }
 
-    /// Decodes the tile's components over `area`, each with its last level left to do where
-    /// that can be done as the samples are written out.
     fn decode(&self, cs: &Codestream, area: Rect) -> Result<Vec<Option<Lazy>>> {
         // Whole tile-components are decoded into band and level buffers at once: refuse a
         // tile whose buffers would not fit rather than fail inside an allocation.
@@ -2292,7 +2169,6 @@ impl<'a> Prep<'a> {
         Ok(lazy)
     }
 
-    /// Writes components that [`Prep::decode`] decoded into the planes `out`.
     pub(super) fn put(
         &self,
         cs: &Codestream,
@@ -2435,7 +2311,6 @@ impl<'a> Prep<'a> {
     }
 }
 
-/// Depth and sign of output component `j`: from CBD where Part 2 gives it, else from SIZ.
 fn depth(cs: &Codestream, j: usize) -> (u8, bool) {
     let siz = &cs.siz;
     match cs.main.part2.cbd.as_ref().filter(|_| siz.is_part2()) {
@@ -2447,7 +2322,6 @@ fn depth(cs: &Codestream, j: usize) -> (u8, bool) {
     }
 }
 
-/// The inverse colour transform of the first three components (T.800 G.2.2, G.3.2).
 fn inverse_mct3(a: &mut (Samples, Rect), b: &mut (Samples, Rect), c: &mut (Samples, Rect)) {
     fn run<T: Coef>(x: &mut [T], y: &mut [T], z: &mut [T]) {
         x.par_chunks_mut(4096)
@@ -2465,10 +2339,8 @@ fn inverse_mct3(a: &mut (Samples, Rect), b: &mut (Samples, Rect), c: &mut (Sampl
     }
 }
 
-/// Bits of a component from which reversible coefficients are lifted in 64 bits.
 const LONG: u8 = 30;
 
-/// Where in its interval a dequantised sample is put: the middle.
 const RECON: f64 = 0.5;
 
 #[cfg(test)]

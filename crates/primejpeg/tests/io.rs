@@ -526,15 +526,12 @@ fn raw_output_leaves_out_a_fourth_channel() {
 }
 
 #[test]
-fn bmp_tga_and_pam_round_trip() {
+fn bmp_and_pam_round_trip() {
     let w = WriteOptions::default();
     for (ext, r) in [
         ("bmp", ints(1, 1, false, 8, false)),
         ("bmp", ints(3, 3, false, 8, false)),
         ("bmp", ints(4, 3, true, 8, false)),
-        ("tga", ints(1, 1, false, 8, false)),
-        ("tga", ints(3, 3, false, 8, false)),
-        ("tga", ints(4, 3, true, 8, false)),
         ("pam", ints(1, 1, false, 8, false)),
         ("pam", ints(2, 1, true, 16, false)),
         ("pam", ints(3, 3, false, 12, false)),
@@ -600,7 +597,7 @@ fn bmp_variants_match_ffmpeg() {
 }
 
 #[test]
-fn bmp_rle_and_tga_rle_decode() {
+fn bmp_rle_decodes() {
     let rle: &[u8] = &[5, 1, 0, 3, 2, 0, 1, 0, 0, 0, 0, 2, 1, 1, 3, 3, 0, 1];
     let mut f = b"BM".to_vec();
     for v in [0u32, 0, 14 + 40 + 16, 40, 8, 4] {
@@ -630,16 +627,6 @@ fn bmp_rle_and_tga_rle_decode() {
         r.meta.resolution.map(|r| r.per_metre().0.round()),
         Some(2835.0)
     );
-    let mut flat = ints(3, 3, false, 8, false);
-    for c in &mut flat.image.components {
-        for (i, v) in c.data.iter_mut().enumerate() {
-            *v = (i / 37 * 9) as i32;
-        }
-    }
-    let tga = io::write("x.tga", &flat, WriteOptions::default()).unwrap();
-    assert_eq!(tga[2], 10);
-    assert!(tga.len() < 18 + 37 * 23 * 3);
-    assert_eq!(io::read("x.tga", &tga, None).unwrap(), flat);
 }
 
 #[test]
@@ -714,13 +701,8 @@ fn readers_refuse_sizes_their_data_cannot_hold() {
     bmp.extend(1u16.to_le_bytes());
     bmp.extend(24u16.to_le_bytes());
     bmp.extend([0; 24]);
-    let mut tga = vec![
-        0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 32, 0,
-    ];
-    tga.extend([0xFF, 1, 2, 3, 4]);
     for (ext, data) in [
         ("bmp", bmp),
-        ("tga", tga),
         (
             "pam",
             b"P7\nWIDTH 65535\nHEIGHT 65535\nDEPTH 4\nMAXVAL 65535\nENDHDR\n\0\0".to_vec(),

@@ -238,7 +238,6 @@ fn kernel_97() -> Atk {
     }
 }
 
-/// The irreversible 5/3 kernel: the reversible one's lifting without its rounding.
 fn kernel_irr53() -> Atk {
     let step = |c: f64| LiftingStep {
         offset: None,

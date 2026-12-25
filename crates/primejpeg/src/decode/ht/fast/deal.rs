@@ -1,14 +1,5 @@
-//! The parts of the parent module's work that go without bit deposit or vectors, for the
-//! processors that lack the one or the other: deposits a nibble at a time by table, and the
-//! SigProp of a group a column at a time.
-
 use super::QM;
 
-/// Bit deposit of the low bits of `src` into the bits of `mask`, which are within its low
-/// `BITS`.
-///
-/// Every byte's first bit of `src` comes from the bit counts of the bytes before it, all
-/// found at once, so the bytes are deposited independently, a nibble at a time by table.
 #[inline(always)]
 pub(super) fn dep<const BITS: u32>(src: u64, mask: u64) -> u64 {
     let pairs = mask - (mask >> 1 & 0x5555_5555_5555_5555);
@@ -26,7 +17,6 @@ pub(super) fn dep<const BITS: u32>(src: u64, mask: u64) -> u64 {
     out
 }
 
-/// The low bits of `s` dealt out to the set bits of `m`, by nibble.
 const NIBBLE: [[u8; 16]; 16] = {
     let mut t = [[0u8; 16]; 16];
     let mut m = 0;
@@ -49,10 +39,6 @@ const NIBBLE: [[u8; 16]; 16] = {
     t
 };
 
-/// A column of a SigProp group by its open samples, the neighbour significance its rows see
-/// and its next four stream bits: what turns significant, how far that reaches into the
-/// next column, in the place the reach takes in an index, the stream bits its members take
-/// and how many turn significant.
 const COLUMN: [u16; 4096] = {
     let mut t = [0u16; 4096];
     let mut i = 0;
@@ -75,18 +61,12 @@ const COLUMN: [u16; 4096] = {
     t
 };
 
-/// [`COLUMN`] on a boundary of its size, so that a column's stream bits go into its address
-/// as one field. Windows' linker takes no boundary above 4096, and the table reads the same
-/// from there.
 #[cfg_attr(not(windows), repr(C, align(8192)))]
 #[cfg_attr(windows, repr(C, align(4096)))]
 struct Columns([u16; 4096]);
 
 static COLUMNS: Columns = Columns(COLUMN);
 
-/// The stream bits each entry of [`COLUMN`] takes, as a table of its own on a boundary of
-/// its size: the next column's bits are found from it as soon as its load returns, without
-/// waiting to take the field out of the entry.
 #[repr(C, align(4096))]
 struct Takes([u8; 4096]);
 
@@ -100,11 +80,6 @@ static TAKES: Takes = Takes({
     t
 });
 
-/// SigProp of a group as the x86 kernel has it, a column at a time by [`COLUMN`]: what
-/// turns significant in a column only reaches the rows under it and the next column. The
-/// signs come after the group's members in the stream and are dealt out afterwards, off
-/// the chain from column to column. The last column's reach into the next group comes back
-/// as the table has it.
 #[inline(always)]
 pub(super) fn group(open: u16, ext: u16, stream: u64) -> (u16, u16, u32, u16) {
     let (open, ext) = (open as usize, ext as usize);
@@ -141,7 +116,6 @@ pub(super) fn group(open: u16, ext: u16, stream: u64) -> (u16, u16, u32, u16) {
     (on, signs, taken + at, (t >> 4 & 15) as u16)
 }
 
-/// MEL events the entries of quads `a..b` used, eight quads at a time.
 pub(super) fn events_used(rec: &[u32; QM + 8], a: usize, b: usize) -> usize {
     let end = a + b.saturating_sub(a).div_ceil(8) * 8;
     rec[a..end].iter().map(|e| (e >> 14 & 1) as usize).sum()
@@ -151,8 +125,6 @@ pub(super) fn events_used(rec: &[u32; QM + 8], a: usize, b: usize) -> usize {
 mod tests {
     use super::*;
 
-    /// A group's SigProp found by widening the members until nothing changes, with the
-    /// stream dealt out one bit at a time, as the x86 kernel does it with bit deposits.
     fn widened(open: u16, ext: u16, stream: u64) -> (u16, u16, u32, u16) {
         let deal = |s: u64, m: u16| {
             let (mut out, mut k) = (0u16, 0);

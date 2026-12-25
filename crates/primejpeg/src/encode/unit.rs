@@ -1,8 +1,3 @@
-//! The 128-bit vector operations the kernels shared by WebAssembly and by Intel processors
-//! without AVX2 are written in: WebAssembly's own, and the same names made from SSE4.1 and
-//! SSSE3. Counts and values stay within what both units treat alike: shifts below the lane's
-//! width, and compared or narrowed words below 2^15.
-
 #[cfg(target_arch = "x86_64")]
 pub(super) use sse::*;
 #[cfg(target_feature = "simd128")]
@@ -12,25 +7,21 @@ pub(super) use wasm::*;
 mod wasm {
     pub(in crate::encode) use std::arch::wasm32::*;
 
-    /// The two bytes of each word exchanged.
     #[inline(always)]
     pub(in crate::encode) fn swap_bytes(a: v128) -> v128 {
         i8x16_shuffle::<1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14>(a, a)
     }
 
-    /// The two words of each 32-bit lane exchanged.
     #[inline(always)]
     pub(in crate::encode) fn swap_words(a: v128) -> v128 {
         i16x8_shuffle::<1, 0, 3, 2, 5, 4, 7, 6>(a, a)
     }
 
-    /// The high byte of each word, in the low eight bytes.
     #[inline(always)]
     pub(in crate::encode) fn odd_bytes(a: v128) -> v128 {
         i8x16_shuffle::<1, 3, 5, 7, 9, 11, 13, 15, 1, 3, 5, 7, 9, 11, 13, 15>(a, a)
     }
 
-    /// The last word of `a`, then the first seven of `b`.
     #[inline(always)]
     pub(in crate::encode) fn shift_in(a: v128, b: v128) -> v128 {
         i16x8_shuffle::<7, 8, 9, 10, 11, 12, 13, 14>(a, b)
@@ -52,8 +43,6 @@ mod wasm {
         [u64x2_extract_lane::<0>(a), u64x2_extract_lane::<1>(a)]
     }
 
-    /// The low halves of `a` and `b`, a byte of each in turn; the high halves; and the same
-    /// by words.
     #[inline(always)]
     pub(in crate::encode) fn zip_bytes_low(a: v128, b: v128) -> v128 {
         i8x16_shuffle::<0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23>(a, b)
@@ -74,26 +63,21 @@ mod wasm {
         i16x8_shuffle::<4, 12, 5, 13, 6, 14, 7, 15>(a, b)
     }
 
-    /// Floats cut off to whole numbers; one too large for a lane leaves a word that does not
-    /// fit sixteen bits, which is all its callers ask of it.
     #[inline(always)]
     pub(in crate::encode) fn whole(a: v128) -> v128 {
         i32x4_trunc_sat_f32x4(a)
     }
 
-    /// `x` in the low eight bytes, nothing above.
     #[inline(always)]
     pub(in crate::encode) fn low(x: u64) -> v128 {
         u64x2(x, 0)
     }
 
-    /// The high eight bytes of `a`, in both halves.
     #[inline(always)]
     pub(in crate::encode) fn high_half(a: v128) -> v128 {
         i64x2_shuffle::<1, 1>(a, a)
     }
 
-    /// The low eight bytes of `a`, then those of `b`.
     #[inline(always)]
     pub(in crate::encode) fn join_low(a: v128, b: v128) -> v128 {
         i64x2_shuffle::<0, 2>(a, b)
@@ -104,11 +88,6 @@ mod wasm {
         u32x4_extract_lane::<0>(a)
     }
 
-    /// Stores the low eight bytes of `a`.
-    ///
-    /// # Safety
-    ///
-    /// `p` addresses eight bytes.
     #[inline(always)]
     pub(in crate::encode) unsafe fn store_low(a: v128, p: *mut u8) {
         // SAFETY: as the caller promises.
@@ -180,7 +159,6 @@ mod sse {
         fn u16x8_gt(a: v128, b: v128) -> v128 { _mm_cmpgt_epi16(a, b) }
         fn u16x8_lt(a: v128, b: v128) -> v128 { _mm_cmpgt_epi16(b, a) }
         fn i16x8_bitmask(a: v128) -> u8 { _mm_movemask_epi8(_mm_packs_epi16(a, _mm_setzero_si128())) as u8 }
-        /// Nothing for an index of sixteen or more, as WebAssembly has it.
         fn i8x16_swizzle(t: v128, i: v128) -> v128 { _mm_shuffle_epi8(t, _mm_adds_epu8(i, _mm_set1_epi8(0x70))) }
         fn u8x16_splat(x: u8) -> v128 { _mm_set1_epi8(x as i8) }
         fn u64x2_splat(x: u64) -> v128 { _mm_set1_epi64x(x as i64) }
@@ -220,7 +198,6 @@ mod sse {
         }
         fn f64x2_promote_low_f32x4(a: v128) -> v128 { _mm_castpd_si128(_mm_cvtps_pd(_mm_castsi128_ps(a))) }
         fn f64x2_convert_low_i32x4(a: v128) -> v128 { _mm_castpd_si128(_mm_cvtepi32_pd(a)) }
-        /// As WebAssembly has it below 2^31, which is as far as its callers take it.
         fn i32x4_trunc_sat_f64x2_zero(a: v128) -> v128 { _mm_cvttpd_epi32(_mm_castsi128_pd(a)) }
         fn swap_bytes(a: v128) -> v128 { _mm_or_si128(_mm_slli_epi16::<8>(a), _mm_srli_epi16::<8>(a)) }
         fn swap_words(a: v128) -> v128 { _mm_or_si128(_mm_slli_epi32::<16>(a), _mm_srli_epi32::<16>(a)) }
@@ -233,9 +210,6 @@ mod sse {
         fn halves(a: v128) -> [u64; 2] { [_mm_cvtsi128_si64(a) as u64, _mm_extract_epi64::<1>(a) as u64] }
     }
 
-    /// # Safety
-    ///
-    /// `p` addresses sixteen bytes; the processor has SSE4.1 and SSSE3, as for the rest.
     #[inline]
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(in crate::encode) unsafe fn v128_load(p: *const v128) -> v128 {
@@ -243,9 +217,6 @@ mod sse {
         unsafe { _mm_loadu_si128(p) }
     }
 
-    /// # Safety
-    ///
-    /// `p` addresses sixteen bytes.
     #[inline]
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(in crate::encode) unsafe fn v128_store(p: *mut v128, a: v128) {
@@ -253,9 +224,6 @@ mod sse {
         unsafe { _mm_storeu_si128(p, a) }
     }
 
-    /// # Safety
-    ///
-    /// `p` addresses eight bytes.
     #[inline]
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(in crate::encode) unsafe fn store_low(a: v128, p: *mut u8) {
@@ -263,9 +231,6 @@ mod sse {
         unsafe { _mm_storel_epi64(p.cast(), a) }
     }
 
-    /// # Safety
-    ///
-    /// `p` addresses eight bytes.
     #[inline]
     #[target_feature(enable = "sse4.1,ssse3")]
     pub(in crate::encode) unsafe fn u16x8_load_extend_u8x8(p: *const u8) -> v128 {

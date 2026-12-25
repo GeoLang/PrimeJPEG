@@ -1,18 +1,11 @@
-//! Turns, flips and transposes of a decoded picture.
-
-/// Change of image orientation: an optional transposition, then flips.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Orientation {
-    /// Swap rows and columns.
     pub transpose: bool,
-    /// Mirror left to right.
     pub hflip: bool,
-    /// Mirror top to bottom.
     pub vflip: bool,
 }
 
 impl Orientation {
-    /// Clockwise rotation by a multiple of 90 degrees.
     pub fn rotate(degrees: u32) -> Option<Orientation> {
         let (transpose, hflip, vflip) = match degrees % 360 {
             0 => (false, false, false),
@@ -28,7 +21,6 @@ impl Orientation {
         })
     }
 
-    /// `self` followed by `next`.
     pub fn then(self, next: Orientation) -> Orientation {
         let (h, v) = if next.transpose {
             (self.vflip, self.hflip)
@@ -44,7 +36,6 @@ impl Orientation {
 }
 
 impl Orientation {
-    /// `image` as this orientation leaves it, every component on its own.
     pub fn apply(self, image: &crate::decode::Image) -> crate::decode::Image {
         let components = image.components.iter().map(|c| {
             let (w, h) = (c.width as usize, c.height as usize);
@@ -66,7 +57,6 @@ impl Orientation {
     }
 }
 
-/// The `w` by `h` raster `a` as `o` leaves it.
 pub(crate) fn reorient<T: Copy>(a: &[T], w: usize, h: usize, o: Orientation) -> Vec<T> {
     let (nw, nh) = if o.transpose { (h, w) } else { (w, h) };
     let mut out = Vec::with_capacity(a.len());

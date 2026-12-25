@@ -10,8 +10,6 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 primejpeg = { path = "../crates/primejpeg" }
-primejpeg-capi = { path = "../crates/primejpeg-capi" }
-openjp2 = { path = "../crates/primejpeg-openjp2", package = "primejpeg-openjp2" }
 
 [[bin]]
 name = "parse"
@@ -51,20 +49,6 @@ bench = false
 [[bin]]
 name = "api"
 path = "fuzz_targets/api.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "capi"
-path = "fuzz_targets/capi.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "openjp2"
-path = "fuzz_targets/openjp2.rs"
 test = false
 doc = false
 bench = false

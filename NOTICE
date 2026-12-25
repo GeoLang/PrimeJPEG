@@ -16,10 +16,6 @@ Part of BentoPDF (https://primejpeg.bentopdf.com)
 
 Copyright 2026 Abdullah Alam <alam@bentopdf.com> and contributors
 
-This product includes portions of OpenJPEG's public C header in
-crates/primejpeg-openjp2/include/openjpeg.h (BSD-2-Clause; copyright
-Universite catholique de Louvain and contributors, retained in that file).
-
 ================================================================================
 
 Copyright (C) 2016-2026 Grok Image Compression Inc.

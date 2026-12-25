@@ -1,103 +1,65 @@
-//! Part 2 marker segments: DFS, ADS, ATK, CBD, MCT, MCC, MCO, NLT, VMS.
-
 use crate::error::{Error, Result};
 use crate::reader::Reader;
 
-/// Part 2 marker segments of one header.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Part2 {
-    /// Downsampling factor styles (DFS).
     pub dfs: Vec<Dfs>,
-    /// Arbitrary decomposition styles (ADS).
     pub ads: Vec<Ads>,
-    /// Arbitrary transformation kernels (ATK).
     pub atk: Vec<Atk>,
-    /// Component bit depths (CBD).
     pub cbd: Option<Cbd>,
-    /// Multiple component transform arrays (MCT).
     pub mct: Vec<MctSegment>,
-    /// Multiple component collections (MCC).
     pub mcc: Vec<MccSegment>,
-    /// Order of MCC stages (MCO).
     pub mco: Option<Vec<u8>>,
-    /// Non-linearity point transforms (NLT).
     pub nlt: Vec<Nlt>,
-    /// Per-component DC offsets (DCO).
     pub dco: Option<Vec<f64>>,
-    /// Visual masking (VMS).
     pub vms: Vec<Vms>,
 }
 
 impl Part2 {
-    /// No Part 2 segment is present.
     pub fn is_empty(&self) -> bool {
         *self == Part2::default()
     }
 }
 
-/// Downsampling factor style (DFS).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dfs {
-    /// Index referenced from COD/COC.
     pub index: u16,
-    /// Split per level: 1 both directions, 2 horizontal only, 3 vertical only.
     pub splits: Vec<u8>,
 }
 
-/// Arbitrary decomposition style (ADS).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ads {
-    /// Index referenced from COD/COC.
     pub index: u8,
-    /// Number of sub-levels per level (DOads).
     pub sublevels: Vec<u8>,
-    /// Sub-level split codes (DSads).
     pub structure: Vec<u8>,
 }
 
-/// One lifting step of an ATK kernel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LiftingStep {
-    /// Step offset; `None` for whole-sample symmetric kernels.
     pub offset: Option<i8>,
-    /// Rounding shift for reversible kernels.
     pub epsilon: u8,
-    /// Rounding offset for reversible kernels.
     pub beta: f64,
-    /// Lifting coefficients.
     pub coeffs: Vec<f64>,
 }
 
-/// Arbitrary transformation kernel (ATK).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Atk {
-    /// Kernel index, 2 or above.
     pub index: u8,
-    /// Integer-to-integer kernel.
     pub reversible: bool,
-    /// Whole-sample symmetric kernel.
     pub whole_sample: bool,
-    /// Lifting starts from odd samples.
     pub odd_first: bool,
-    /// Symmetric boundary extension instead of constant extension.
     pub symmetric_extension: bool,
-    /// Scaling factor; 1 for reversible kernels.
     pub k: f64,
-    /// Lifting steps in application order.
     pub steps: Vec<LiftingStep>,
 }
 
-/// Component bit depths after the multiple component transform (CBD).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cbd {
-    /// Precision and signedness per output component; one entry when all are equal.
     pub depths: Vec<(u8, bool)>,
-    /// Number of output components.
     pub count: usize,
 }
 
 impl Cbd {
-    /// Precision and signedness of output component `i`.
     pub fn depth(&self, i: usize) -> (u8, bool) {
         self.depths
             .get(i)
@@ -107,95 +69,56 @@ impl Cbd {
     }
 }
 
-/// One MCT marker segment, possibly a fragment of an array.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MctSegment {
-    /// Segment number (Zmct).
     pub z: u16,
-    /// Array index, type and element type (Imct).
     pub imct: u16,
-    /// Array element bytes.
     pub data: Vec<u8>,
 }
 
-/// One MCC marker segment, possibly a fragment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MccSegment {
-    /// Segment number (Zmcc).
     pub z: u16,
-    /// Stage index (Imcc).
     pub index: u8,
-    /// Collection bytes.
     pub data: Vec<u8>,
 }
 
-/// Non-linearity type (Tnlt).
 #[derive(Debug, Clone, PartialEq)]
 pub enum NltKind {
-    /// No transform.
     None,
-    /// Gamma-style transform.
     Gamma {
-        /// Exponent.
         e: f64,
-        /// Slope of the linear segment.
         s: f64,
-        /// Threshold between the linear and power segments.
         t: f64,
-        /// Power segment scale.
         a: f64,
-        /// Power segment offset.
         b: f64,
     },
-    /// Lookup table transform.
     Lut {
-        /// Input domain minimum, normalized to 0..1.
         dmin: f64,
-        /// Input domain maximum, normalized to 0..1.
         dmax: f64,
-        /// Bits per table value.
         bits: u8,
-        /// Table values.
         values: Vec<u32>,
     },
-    /// Two's complement to sign-magnitude conversion.
     SignMagnitude,
 }
 
-/// Non-linearity point transform (NLT).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Nlt {
-    /// Component index; 65535 for all.
     pub component: u16,
-    /// Output precision.
     pub precision: u8,
-    /// Output is signed.
     pub signed: bool,
-    /// Transform type and parameters.
     pub kind: NltKind,
-    /// Tnlt 4, outside T.801, which OpenEXR's LJ2K writes: a lookup table whose output is
-    /// then taken from binary complement to sign-magnitude, as [`NltKind::SignMagnitude`]
-    /// does. Its input and output are scaled by powers of two, not by the full ranges a
-    /// table of Tnlt 2 is.
     pub complement: bool,
 }
 
-/// Visual masking (VMS).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Vms {
-    /// Component index.
     pub component: u16,
-    /// Lowest resolution level masking applies to.
     pub min_level: u8,
-    /// Neighbourhoods do not cross code-block boundaries.
     pub respect_blocks: bool,
-    /// Neighbourhood window size.
     pub window: u8,
-    /// Bits retained for the masking estimate.
     pub bits_retained: u8,
-    /// Masking exponent alpha.
     pub alpha: u8,
-    /// Masking exponent beta.
     pub beta: u8,
 }
 
@@ -425,18 +348,13 @@ pub(crate) fn parse_vms(r: &mut Reader) -> Result<Vms> {
     })
 }
 
-/// Array type within MCT segments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MctArray {
-    /// Dependency transform coefficients.
     Dependency,
-    /// Decorrelation matrix.
     Decorrelation,
-    /// Component offsets.
     Offset,
 }
 
-/// Joins the MCT fragments of array `index` of type `kind`; `None` for index 0.
 pub fn mct_array(segments: &[&MctSegment], index: u8, kind: MctArray) -> Result<Option<Vec<f64>>> {
     if index == 0 {
         return Ok(None);
@@ -472,22 +390,15 @@ pub fn mct_array(segments: &[&MctSegment], index: u8, kind: MctArray) -> Result<
     Ok(Some(out))
 }
 
-/// One component collection of an MCC stage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Collection {
-    /// Transform type: 0 dependency, 1 decorrelation, 3 wavelet.
     pub kind: u8,
-    /// Input components.
     pub inputs: Vec<u16>,
-    /// Output components.
     pub outputs: Vec<u16>,
-    /// Transform array indices (Tmcc).
     pub t: u32,
-    /// Wavelet offset (Omcc); 0 for other types.
     pub offset: u32,
 }
 
-/// Joins MCC fragments in segment order and reads the collections.
 pub fn mcc_collections(segments: &[&MccSegment]) -> Result<Vec<Collection>> {
     let mut parts: Vec<&&MccSegment> = segments.iter().collect();
     parts.sort_by_key(|s| s.z);

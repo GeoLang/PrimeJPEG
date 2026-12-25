@@ -50,8 +50,6 @@ fn decoding_does_not_depend_on_thread_count() {
     }
 }
 
-/// Rows of tiles are decoded several at a time and handed on in order. Every tile carries
-/// its own number, so a row handed on early, late or twice shows.
 #[test]
 fn rows_of_many_small_tiles_come_out_in_order_on_every_run() {
     use primejpeg::decode::{Component, Image};

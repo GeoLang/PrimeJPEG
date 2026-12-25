@@ -30,7 +30,6 @@ fuzz_target!(|data: &[u8]| {
         1 => io::png::read(body),
         4 => io::jpeg::read(body),
         8 => io::bmp::read(body),
-        9 => io::tga::read(body),
         10 => io::pfm::read(body),
         11 => io::pnm::read_pam(body),
         12 => raw(body),

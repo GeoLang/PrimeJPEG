@@ -1,5 +1,3 @@
-//! Conversion to sRGB through any ICC profile: LUT-based, CMYK, n-colour, any class or version.
-
 use std::fmt;
 use std::sync::Arc;
 
@@ -10,19 +8,13 @@ use rayon::prelude::*;
 
 use crate::render::{Matrix, SRGB_D50, encode_srgb, icc_tag, inv3, matmul, mul};
 
-/// The white of the profile connection space.
 const D50: [f64; 3] = [0.9642, 1.0, 0.8249];
-/// The black of the perceptual reference medium, to which version 4 profiles map the darkest device
-/// colour.
 const PERCEPTUAL_BLACK: [f64; 3] = [0.00336, 0.0034731, 0.00287];
 
-/// A transform from a profile's device space to sRGB.
 #[derive(Clone)]
 pub(crate) struct Transform {
     exec: Arc<TransformF32Executor>,
     pub(crate) inputs: usize,
-    /// For a version 4 LUT profile, the matrix and offset that take linear sRGB to where the
-    /// perceptual black is zero.
     black: Option<(Matrix, [f64; 3])>,
 }
 
@@ -32,7 +24,6 @@ impl fmt::Debug for Transform {
     }
 }
 
-/// Channels of a profile's device space.
 fn inputs(space: DataColorSpace) -> Option<usize> {
     use DataColorSpace::*;
     Some(match space {
@@ -54,7 +45,6 @@ fn inputs(space: DataColorSpace) -> Option<usize> {
     })
 }
 
-/// The transform's input layout for `n` channels.
 fn layout(n: usize) -> Option<Layout> {
     [
         Layout::Gray,
@@ -78,7 +68,6 @@ fn layout(n: usize) -> Option<Layout> {
 }
 
 impl Transform {
-    /// Transform from `profile` to sRGB, or `None` when the profile is unusable.
     pub(crate) fn new(profile: &[u8]) -> Option<Transform> {
         let src = ColorProfile::new_from_slice(profile).ok()?;
         let n = inputs(src.color_space)?;
@@ -105,7 +94,6 @@ impl Transform {
         })
     }
 
-    /// Three sRGB planes of `n` pixels whose device values, from 0 to 1, `at(channel, pixel)` gives.
     pub(crate) fn srgb(
         &self,
         n: usize,
@@ -138,8 +126,6 @@ impl Transform {
     }
 }
 
-/// Black point compensation as one step on linear sRGB: connection-space values are scaled about
-/// the white so that the perceptual black lands on zero.
 fn compensation() -> (Matrix, [f64; 3]) {
     let s = [0, 1, 2].map(|i| D50[i] / (D50[i] - PERCEPTUAL_BLACK[i]));
     let back = inv3(&SRGB_D50);

@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://primejpeg.bentopdf.com/sitemap-index.xml

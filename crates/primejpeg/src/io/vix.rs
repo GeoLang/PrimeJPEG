@@ -1,7 +1,3 @@
-//! VIX raw video: a short text header of tagged fields, `>VIDEO<` (frame rate and count),
-//! `>COLOUR<` (`RGB` or `YCbCr`) and `>IMAGE<` (sample type, size and each component's
-//! sub-sampling), then the frames, component after component, without padding.
-
 use super::{Raster, Samples};
 use crate::decode::{Component, Image, MAX_SAMPLES};
 use crate::error::{Error, Result};
@@ -10,44 +6,29 @@ fn bad(detail: impl Into<String>) -> Error {
     Error::invalid("VIX", detail)
 }
 
-/// What a VIX header says.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Header {
-    /// Frames a second.
     pub fps: f64,
-    /// Frames in the file; 0 where not known.
     pub frames: usize,
-    /// YCbCr rather than RGB.
     pub ycc: bool,
-    /// Samples are signed.
     pub signed: bool,
-    /// Bytes a sample: 1, 2 or 4.
     pub bytes: usize,
-    /// Bits of each sample used, drawn from its most significant ones unless `lsb`.
     pub bits: u8,
-    /// The used bits are the least significant ones of each sample.
     pub lsb: bool,
-    /// Multi-byte samples are big-endian.
     pub big_endian: bool,
-    /// Frame width.
     pub width: u32,
-    /// Frame height.
     pub height: u32,
-    /// Each component's sub-sampling across and down.
     pub sampling: Vec<(u32, u32)>,
-    /// Where the first frame begins.
     pub start: usize,
 }
 
 impl Header {
-    /// Each component's width and height.
     fn planes(&self) -> Vec<(u32, u32)> {
         let s = |v: u32, d: u32| v.div_ceil(d);
         let size = |&(dx, dy): &(u32, u32)| (s(self.width, dx), s(self.height, dy));
         self.sampling.iter().map(size).collect()
     }
 
-    /// Bytes a frame takes.
     pub fn frame_bytes(&self) -> usize {
         let n: usize = self
             .planes()
@@ -58,12 +39,10 @@ impl Header {
     }
 }
 
-/// Whether `data` begins as a VIX file does.
 pub fn is_vix(data: &[u8]) -> bool {
     data.starts_with(b"vix\n")
 }
 
-/// Parses the header of a VIX file.
 pub fn header(data: &[u8]) -> Result<Header> {
     if !is_vix(data) {
         return Err(bad("no vix header"));
@@ -169,7 +148,6 @@ pub fn header(data: &[u8]) -> Result<Header> {
     Ok(h)
 }
 
-/// Frame `index` of a VIX file whose header is `h`.
 pub fn read_frame(data: &[u8], h: &Header, index: usize) -> Result<Raster> {
     let size = h.frame_bytes();
     let at = index.checked_mul(size).and_then(|v| v.checked_add(h.start));
@@ -227,8 +205,6 @@ pub fn read_frame(data: &[u8], h: &Header, index: usize) -> Result<Raster> {
     Ok(r)
 }
 
-/// The header of a VIX file of `frames` frames like `first`; little-endian, bits drawn from the
-/// most significant ones as other VIX writers place them.
 pub fn write_header(first: &Image, fps: f64, frames: usize, ycc: bool) -> Result<Vec<u8>> {
     let c = first
         .components
@@ -270,7 +246,6 @@ pub fn write_header(first: &Image, fps: f64, frames: usize, ycc: bool) -> Result
     Ok([b"vix\n".as_slice(), out.as_bytes()].concat())
 }
 
-/// A frame's samples as a VIX file written by `write_header` holds them.
 pub fn frame_bytes(image: &Image) -> Vec<u8> {
     let bits = image
         .components

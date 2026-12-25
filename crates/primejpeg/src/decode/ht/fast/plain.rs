@@ -1,7 +1,3 @@
-//! The row helpers and the sample kernel of the parent module for WebAssembly and for Intel
-//! processors without AVX2, whose vector units shift every lane alike: a quad's fields are
-//! shifted in turn out of one 64-bit window of the stream.
-
 use super::{Lane, ROW, Row, Scratch, load64};
 
 #[cfg(target_arch = "wasm32")]
@@ -9,7 +5,6 @@ pub(in crate::decode::ht) fn available() -> bool {
     true
 }
 
-/// Adds `add[k]` to each of the 16 samples of row `r` whose bit is set in `m[k]`.
 #[inline]
 pub(super) fn bump<const N: usize>(v: &mut [u16; 16], r: usize, m: [u64; N], add: [u16; N]) {
     for (m, add) in m.into_iter().zip(add) {
@@ -20,7 +15,6 @@ pub(super) fn bump<const N: usize>(v: &mut [u16; 16], r: usize, m: [u64; N], add
     }
 }
 
-/// Contexts of the next row from this row's entries.
 pub(super) fn contexts(row: &mut Row, q8: usize) {
     let (rec, ctx) = (&row.rec[..q8 + 1], &mut row.ctx[..q8]);
     let context = |west: u32, mid: u32, east: u32| {
@@ -33,7 +27,6 @@ pub(super) fn contexts(row: &mut Row, q8: usize) {
     }
 }
 
-/// Clears the row's entries and prefixes and notes which quads have no context from above.
 pub(super) fn row_begin(row: &mut Row, l: &Lane) {
     let q8 = l.shape.q8;
     row.rec[..q8].fill(0);
@@ -45,15 +38,6 @@ pub(super) fn row_begin(row: &mut Row, l: &Lane) {
     }
 }
 
-/// MagSgn of one quad row from the walk's row: two rows of 16-bit words, the sign in bit
-/// 15 and below it twice the magnitude with the half step above plane `p0`.
-///
-/// Every quad's bit count is known from its entry and the row above, so a quad takes its
-/// fields from its own window of the stream.
-///
-/// # Safety
-/// `ms` must be the lane's unstuffed MagSgn stream, readable `8 * q8 + 8` bytes past its
-/// end; `top` and `bottom` must have `2 * q8` words.
 pub(super) unsafe fn samples(
     row: &Row,
     l: &mut Lane,

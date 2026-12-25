@@ -1,47 +1,26 @@
-//! Part 1 marker segment parameters: SIZ, COD, COC, QCD, QCC, RGN, POC.
-
 use crate::error::{Error, Result};
 use crate::reader::Reader;
 
-/// Per-component SIZ parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ComponentSiz {
-    /// Precision in bits (Ssiz + 1).
     pub precision: u8,
-    /// Samples are signed.
     pub signed: bool,
-    /// Horizontal sub-sampling (XRsiz).
     pub dx: u8,
-    /// Vertical sub-sampling (YRsiz).
     pub dy: u8,
 }
 
-/// Image and tile size (SIZ).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Siz {
-    /// Capabilities and profile (Rsiz).
     pub rsiz: u16,
-    /// Reference grid width (Xsiz).
     pub width: u32,
-    /// Reference grid height (Ysiz).
     pub height: u32,
-    /// Image area horizontal offset (XOsiz).
     pub x0: u32,
-    /// Image area vertical offset (YOsiz).
     pub y0: u32,
-    /// Tile width (XTsiz).
     pub tile_width: u32,
-    /// Tile height (YTsiz).
     pub tile_height: u32,
-    /// Tile grid horizontal offset (XTOsiz).
     pub tile_x0: u32,
-    /// Tile grid vertical offset (YTOsiz).
     pub tile_y0: u32,
-    /// Component parameters.
     pub components: Vec<ComponentSiz>,
-    /// Tiles overlapping their neighbours by one column and one row (T.801 I.4), as the main
-    /// COD signals: whether each tile reaches one column right (Hovlp) and one row down (Vovlp)
-    /// rather than left and up.
     pub overlap: Option<(bool, bool)>,
 }
 
@@ -132,7 +111,6 @@ impl Siz {
         Ok(())
     }
 
-    /// Takes the tile overlap of the main COD's single sample overlap field (T.801 Table A.11).
     pub(crate) fn take_overlap(&mut self, sso: u16) -> Result<()> {
         if sso & 0x4000 != 0 {
             self.overlap = Some((sso & 0x1000 != 0, sso & 0x2000 != 0));
@@ -146,38 +124,31 @@ impl Siz {
         Ok(())
     }
 
-    /// Number of tile columns.
     pub fn tiles_across(&self) -> u32 {
         div_ceil(self.width - self.tile_x0, self.tile_width)
     }
 
-    /// Number of tile rows.
     pub fn tiles_down(&self) -> u32 {
         div_ceil(self.height - self.tile_y0, self.tile_height)
     }
 
-    /// Number of tiles.
     pub fn tile_count(&self) -> u64 {
         self.tiles_across() as u64 * self.tiles_down() as u64
     }
 
-    /// Rsiz signals Part 2 extensions.
     pub fn is_part2(&self) -> bool {
         self.rsiz & 0x8000 != 0
     }
 
-    /// Rsiz signals HTJ2K (Part 15).
     pub fn is_ht(&self) -> bool {
         self.rsiz & 0x4000 != 0
     }
 
-    /// Width of component `c` in samples.
     pub fn component_width(&self, c: usize) -> u32 {
         let dx = self.components[c].dx as u32;
         div_ceil(self.width, dx) - div_ceil(self.x0, dx)
     }
 
-    /// Height of component `c` in samples.
     pub fn component_height(&self, c: usize) -> u32 {
         let dy = self.components[c].dy as u32;
         div_ceil(self.height, dy) - div_ceil(self.y0, dy)
@@ -203,18 +174,12 @@ pub(crate) fn div_ceil(a: u32, b: u32) -> u32 {
     (a as u64).div_ceil(b as u64) as u32
 }
 
-/// Progression order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Progression {
-    /// Layer, resolution, component, position.
     Lrcp,
-    /// Resolution, layer, component, position.
     Rlcp,
-    /// Resolution, position, component, layer.
     Rpcl,
-    /// Position, component, resolution, layer.
     Pcrl,
-    /// Component, position, resolution, layer.
     Cprl,
 }
 
@@ -230,7 +195,6 @@ impl Progression {
         })
     }
 
-    /// Four-letter name, such as `LRCP`.
     pub fn name(self) -> &'static str {
         match self {
             Progression::Lrcp => "LRCP",
@@ -242,65 +206,46 @@ impl Progression {
     }
 }
 
-/// Code-block style flags (SPcod/SPcoc).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlockStyle(pub u8);
 
 impl BlockStyle {
-    /// Selective arithmetic coding bypass.
     pub fn bypass(self) -> bool {
         self.0 & 0x01 != 0
     }
-    /// Reset context probabilities on each pass.
     pub fn reset(self) -> bool {
         self.0 & 0x02 != 0
     }
-    /// Terminate on each pass.
     pub fn terminate_all(self) -> bool {
         self.0 & 0x04 != 0
     }
-    /// Vertically causal context.
     pub fn vertical_causal(self) -> bool {
         self.0 & 0x08 != 0
     }
-    /// Predictable termination.
     pub fn predictable_termination(self) -> bool {
         self.0 & 0x10 != 0
     }
-    /// Segmentation symbols.
     pub fn segmentation_symbols(self) -> bool {
         self.0 & 0x20 != 0
     }
-    /// HT block coding.
     pub fn ht(self) -> bool {
         self.0 & 0x40 != 0
     }
-    /// Mixed HT and classic code-blocks.
     pub fn ht_mixed(self) -> bool {
         self.0 & 0xC0 == 0xC0
     }
 }
 
-/// Coding parameters shared by COD and COC.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComponentCoding {
-    /// Decomposition levels.
     pub levels: u8,
-    /// DFS/ADS index when Part 2 arbitrary decomposition is signalled.
     pub decomposition_index: Option<u8>,
-    /// Code-block width exponent.
     pub block_width_exp: u8,
-    /// Code-block height exponent.
     pub block_height_exp: u8,
-    /// Code-block style.
     pub block_style: BlockStyle,
-    /// Wavelet transform: 0 is 9/7, 1 is 5/3, 2 and above an ATK index.
     pub transform: u8,
-    /// Single sample overlap parameters (Part 2).
     pub sso: u16,
-    /// Precinct width and height exponents, lowest resolution first.
     pub precincts: Vec<(u8, u8)>,
-    /// Extended coding style (Part 2 SXcod).
     pub sxcod: u16,
 }
 
@@ -383,12 +328,10 @@ impl ComponentCoding {
         })
     }
 
-    /// Reversible 5/3 wavelet.
     pub fn reversible(&self) -> bool {
         self.transform == 1
     }
 
-    /// First coding pass coded raw under selective bypass.
     pub fn bypass_start(&self) -> u32 {
         match self.sxcod & 3 {
             0 => 10,
@@ -397,18 +340,12 @@ impl ComponentCoding {
     }
 }
 
-/// Coding style default (COD).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cod {
-    /// Coding style flags (Scod).
     pub style: u8,
-    /// Progression order.
     pub progression: Progression,
-    /// Number of quality layers.
     pub layers: u16,
-    /// Multiple component transform (0 none, 1 RCT/ICT, 2 Part 2 MCT).
     pub mct: u8,
-    /// Default component coding.
     pub coding: ComponentCoding,
 }
 
@@ -431,65 +368,45 @@ impl Cod {
         })
     }
 
-    /// SOP markers may precede packets.
     pub fn sop(&self) -> bool {
         self.style & 0x02 != 0
     }
 
-    /// EPH markers follow packet headers.
     pub fn eph(&self) -> bool {
         self.style & 0x04 != 0
     }
 
-    /// Code-block anchor point offsets (Part 2).
     pub fn anchor(&self) -> (u32, u32) {
         ((self.style >> 3 & 1) as u32, (self.style >> 4 & 1) as u32)
     }
 }
 
-/// Coding style for one component (COC).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Coc {
-    /// Component index.
     pub component: u16,
-    /// Coding style flags (Scoc).
     pub style: u8,
-    /// Component coding.
     pub coding: ComponentCoding,
 }
 
-/// Quantization style (Sqcd).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuantStyle {
-    /// No quantization.
     None,
-    /// Scalar derived: one step for the LL band, the rest computed.
     ScalarDerived,
-    /// Scalar expounded: one step per subband.
     ScalarExpounded,
 }
 
-/// Quantization step size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StepSize {
-    /// Exponent.
     pub exponent: u8,
-    /// Mantissa; zero without quantization.
     pub mantissa: u16,
 }
 
-/// Quantization parameters (QCD or QCC).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Quantization {
-    /// Quantization style.
     pub style: QuantStyle,
-    /// Guard bits.
     pub guard_bits: u8,
-    /// Step sizes, one per subband or one for derived style.
     pub steps: Vec<StepSize>,
-    /// Part 2 deadzone parameters in units of 2^-15.
     pub deadzones: Vec<i16>,
-    /// Part 2 trellis coded quantization.
     pub trellis: bool,
 }
 
@@ -554,7 +471,6 @@ impl Quantization {
         })
     }
 
-    /// Deadzone of subband `band` as a fraction of the step size.
     pub fn deadzone(&self, band: usize) -> f64 {
         self.deadzones
             .get(band)
@@ -563,40 +479,26 @@ impl Quantization {
     }
 }
 
-/// Quantization for one component (QCC).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Qcc {
-    /// Component index.
     pub component: u16,
-    /// Quantization parameters.
     pub quantization: Quantization,
 }
 
-/// Region of interest (RGN).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rgn {
-    /// Component index.
     pub component: u16,
-    /// ROI style (Srgn); 0 is max-shift.
     pub style: u8,
-    /// Bit-plane shift (SPrgn).
     pub shift: u8,
 }
 
-/// One progression order change (POC).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PocEntry {
-    /// First resolution (RSpoc).
     pub resolution_start: u8,
-    /// First component (CSpoc).
     pub component_start: u16,
-    /// Layer end, exclusive (LYEpoc).
     pub layer_end: u16,
-    /// Resolution end, exclusive (REpoc).
     pub resolution_end: u8,
-    /// Component end, exclusive (CEpoc).
     pub component_end: u16,
-    /// Progression order.
     pub progression: Progression,
 }
 
@@ -629,12 +531,9 @@ pub(crate) fn parse_poc(r: &mut Reader, wide: bool) -> Result<Vec<PocEntry>> {
     Ok(out)
 }
 
-/// Tile-part length entry (TLM).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TlmEntry {
-    /// Tile index, or `None` when tile-parts are in tile order.
     pub tile: Option<u16>,
-    /// Tile-part length in bytes.
     pub length: u32,
 }
 
@@ -659,28 +558,21 @@ pub(crate) fn parse_tlm(r: &mut Reader) -> Result<(u8, Vec<TlmEntry>)> {
     Ok((index, out))
 }
 
-/// Comment (COM).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comment {
-    /// Registration value (Rcom): 0 binary, 1 Latin-1 text.
     pub registration: u16,
-    /// Comment bytes.
     pub data: Vec<u8>,
 }
 
 impl Comment {
-    /// Text of a Latin-1 comment.
     pub fn text(&self) -> Option<String> {
         (self.registration == 1).then(|| self.data.iter().map(|&b| b as char).collect())
     }
 }
 
-/// Extended capabilities (CAP).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Capabilities {
-    /// Parts used (Pcap), bit 32 - n for Part n.
     pub pcap: u32,
-    /// Capability words (Ccap), one per set Pcap bit.
     pub ccap: Vec<u16>,
 }
 
@@ -693,12 +585,10 @@ impl Capabilities {
         Ok(Capabilities { pcap, ccap })
     }
 
-    /// Pcap signals Part `part`.
     pub fn has_part(&self, part: u8) -> bool {
         (1..=32).contains(&part) && self.pcap & (1u32 << (32 - part as u32)) != 0
     }
 
-    /// Part 15 Ccap word, when present.
     pub fn ht_ccap(&self) -> Option<u16> {
         if !self.has_part(15) {
             return None;

@@ -1,5 +1,3 @@
-//! Code-block rows to synthesis lines.
-
 use super::dwt::{Bands, Chain, Fast, Rows, interleave_row};
 use super::fixed;
 use super::geom::{Band, Rect, Resolution};
@@ -145,8 +143,6 @@ fn word<S: Raw>(w: u32) -> S {
     S::pack((w << 1 >> 1) as u64, w >> 31 != 0)
 }
 
-/// Rows of one block row of a band: synthesis samples (`Ready`), or signed raw words that
-/// still need dequantising.
 enum Packed<T> {
     Zero,
     Ready(Vec<T>),
@@ -155,8 +151,6 @@ enum Packed<T> {
     L(Vec<i64>),
 }
 
-/// `n` samples for code-blocks to write: `v` as it is when it has that many, else new and
-/// zero, which the allocator can hand over as pages nothing has touched yet.
 fn sized<S: Copy + Default>(v: Option<Vec<S>>, n: usize) -> Vec<S> {
     match v {
         Some(v) if v.len() == n => v,
@@ -165,7 +159,6 @@ fn sized<S: Copy + Default>(v: Option<Vec<S>>, n: usize) -> Vec<S> {
 }
 
 impl<T: Coef> Packed<T> {
-    /// Rows of `n` samples for the code-blocks to write.
     fn new(ready: bool, bits: u32, n: usize, spare: Option<Self>) -> Self {
         match (ready, bits, spare) {
             (true, _, Some(Packed::Ready(v))) => Packed::Ready(sized(Some(v), n)),
@@ -179,8 +172,6 @@ impl<T: Coef> Packed<T> {
         }
     }
 
-    /// Leaves in place a copy of the samples from `at` on, and returns the rows as they
-    /// were for another block row to be decoded into.
     fn keep_from(&mut self, at: usize) -> Self {
         fn cut<S: Copy>(v: &mut Vec<S>, at: usize) -> Vec<S> {
             let tail = v[at..].to_vec();
@@ -214,7 +205,6 @@ impl<T: Coef> Packed<T> {
         false
     }
 
-    /// Raw words dequantised into samples of any type; nothing of rows that are ready.
     #[inline(always)]
     fn dequantise<U: Coef>(&self, at: usize, dst: &mut [U], bd: &BlockDecode) -> bool {
         #[inline(always)]
@@ -245,23 +235,17 @@ struct Chunk<T> {
     y0: u32,
     y1: u32,
     data: Arc<OnceLock<Packed<T>>>,
-    /// Columns no code-block covers, never written.
     gaps: Vec<(usize, usize)>,
-    /// Whether these are the last rows of a block row, kept apart from its buffer.
     cut: bool,
 }
 
-/// Code-blocks of one block row of a band; reversible samples are decoded straight into
-/// synthesis samples.
 pub(super) struct Job<'a, T> {
     k: &'a Coding<'a>,
     band: Band,
     bd: BlockDecode,
     blocks: Arc<[&'a CodeBlock]>,
     range: std::ops::Range<usize>,
-    /// Whether the rows hold samples as they are lifted.
     ready: bool,
-    /// Rows that earlier jobs are done with, to decode into if they are the right size.
     spare: Spare<T>,
     peak: Arc<AtomicU64>,
     slot: Arc<OnceLock<Packed<T>>>,
@@ -277,27 +261,21 @@ enum View<T> {
     L(Rows<i64>),
 }
 
-/// Rows of a band's block rows that have been read, for others to be decoded into.
 type Spare<T> = Arc<Mutex<Vec<Packed<T>>>>;
 
 struct Whole<'a, T> {
     job: Job<'a, T>,
-    /// The rows the parts decode into. The first part to run makes them, so that it is a
-    /// thread about to decode that clears and first touches them, not the one thread that
-    /// hands the jobs out.
     rows: OnceLock<(Mutex<Packed<T>>, View<T>)>,
     left: AtomicUsize,
     over: AtomicBool,
 }
 
-/// Code-blocks of a [`Job`] that decode on their own; the last part to finish publishes the rows.
 pub(super) struct Part<'a, T> {
     whole: Arc<Whole<'a, T>>,
     range: std::ops::Range<usize>,
 }
 
 impl<'a, T: Coef> Job<'a, T> {
-    /// Splits the job into up to `parts` parts of about `PART` samples or more.
     pub(super) fn split(self, parts: usize) -> (usize, impl Iterator<Item = Part<'a, T>>) {
         let (a, len) = (self.range.start, self.range.len());
         let area: usize = self.blocks[self.range.clone()]
@@ -320,7 +298,6 @@ impl<'a, T: Coef> Job<'a, T> {
 }
 
 impl<T: Coef> Part<'_, T> {
-    /// Samples of the part's code-blocks.
     pub(super) fn area(&self) -> usize {
         self.whole.job.blocks[self.range.clone()]
             .iter()
@@ -398,7 +375,6 @@ impl<T: Coef> Part<'_, T> {
     }
 }
 
-/// Where the bytes of `blocks` lie in the file.
 fn spans<'b>(blocks: &'b [&CodeBlock]) -> impl Iterator<Item = std::ops::Range<usize>> + 'b {
     blocks
         .iter()
@@ -406,9 +382,6 @@ fn spans<'b>(blocks: &'b [&CodeBlock]) -> impl Iterator<Item = std::ops::Range<u
 }
 
 impl<T: Coef> Job<'_, T> {
-    /// Decodes `blocks` into `rows` through `pack`, or through `plain` where it gives the
-    /// rows as 16-bit samples as [`Coef::words16`] does; returns the largest magnitude word
-    /// among the samples.
     fn decode<E: Copy + Default>(
         &self,
         blocks: &[&CodeBlock],
@@ -507,8 +480,6 @@ struct Cache<'a, T> {
     ready: bool,
     blocks: Arc<[&'a CodeBlock]>,
     peak: Arc<AtomicU64>,
-    /// What the thread that plans keeps of the band's rows; lifting reads them through a
-    /// [`Seen`] instead.
     fill: Mutex<Fill<T>>,
     spare: Spare<T>,
 }
@@ -516,7 +487,6 @@ struct Cache<'a, T> {
 struct Fill<T> {
     next: usize,
     top: u32,
-    /// Rows above this one have been read for good.
     done: u32,
     chunks: std::collections::VecDeque<Chunk<T>>,
 }
@@ -543,7 +513,6 @@ impl<'a, T: Coef> Cache<'a, T> {
         }
     }
 
-    /// Columns of the band that none of the blocks of `range` covers.
     fn gaps(&self, range: std::ops::Range<usize>) -> Vec<(usize, usize)> {
         let r = self.band.rect;
         let cols = self.blocks[range]
@@ -571,8 +540,6 @@ impl<'a, T: Coef> Cache<'a, T> {
         gaps
     }
 
-    /// Cuts the rows already read off the block row being read, when another is about to
-    /// be decoded, and leaves it the buffer: the band then never holds two whole ones.
     fn trim(&self, f: &mut Fill<T>) {
         let (w, done) = (self.band.rect.width() as usize, f.done);
         let Some(c) = f.chunks.front_mut() else {
@@ -647,7 +614,6 @@ impl<'a, T: Coef> Cache<'a, T> {
         }
     }
 
-    /// Adds to `out` the chunks that hold rows `y0..y1`, the rows above `y0` being read.
     fn seen(&self, y0: u32, y1: u32, out: &mut Vec<Chunk<T>>) {
         let f = lock(&self.fill);
         let held = f.chunks.iter().skip_while(|c| c.y1 <= y0);
@@ -665,7 +631,6 @@ impl<'a, T: Coef> Cache<'a, T> {
         )
     }
 
-    /// [`Cache::row`] of a band that is not ready, as samples of any type.
     fn row_as<U: Coef>(&self, chunks: &[Chunk<T>], y: u32, x0: usize, dst: &mut [U]) -> bool {
         self.spans(
             chunks,
@@ -677,8 +642,6 @@ impl<'a, T: Coef> Cache<'a, T> {
         )
     }
 
-    /// Fills `dst` with samples `x0..` of row `y` through `put`, which takes the spans that
-    /// code-blocks cover; returns whether all of it is zero.
     #[inline(always)]
     fn spans<U: Coef>(
         &self,
@@ -717,7 +680,6 @@ impl<'a, T: Coef> Cache<'a, T> {
         zero
     }
 
-    /// Samples `x0..x0 + n` of row `y` of the band where they are held ready as they are.
     fn view<'c>(&self, chunks: &'c [Chunk<T>], y: usize, x0: usize, n: usize) -> Option<&'c [T]> {
         let y = self.band.rect.y0 + y as u32;
         let ch = chunks.iter().find(|c| c.y1 > y).expect("decoded row");
@@ -756,7 +718,6 @@ pub(super) struct Window {
 }
 
 impl Window {
-    /// Area of the lowest band of the plan.
     pub(super) fn base(&self) -> Rect {
         match self.plan.first {
             0 => self.res[0].bands[0].rect,
@@ -764,32 +725,25 @@ impl Window {
         }
     }
 
-    /// Band `bi` of level `q` of the plan; none where the level is split one way.
     pub(super) fn band(&self, q: usize, bi: usize) -> Option<&Band> {
         self.res[self.plan.first + q + 1].bands.get(bi)
     }
 }
 
-/// The levels of an irreversible strip that are lifted in 16-bit fixed point.
 #[derive(Clone, Copy)]
 pub(super) struct Depth {
-    /// The first of them; the levels under it are lifted in floating point.
     pub(super) base: usize,
 }
 
 pub(super) struct Strip<'a, T> {
     k: &'a Coding<'a>,
     caches: Vec<Cache<'a, T>>,
-    /// Whether the steps of the lowest and high-high bands carry the synthesis scaling.
     scaled: bool,
     depth: Option<Depth>,
-    /// [`Plan::first`] of the window the strip was made for; windows inside it must agree.
     pub(super) first: usize,
 }
 
 impl<'a, T: Coef> Strip<'a, T> {
-    /// A strip of `full`; a `fixed` one has its last levels in fixed samples and the levels
-    /// under them in 32-bit floats.
     pub(super) fn new(k: &'a Coding<'a>, full: &Window, fixed: bool) -> Self {
         let depth = fixed.then(|| Depth {
             base: full.plan.levels.len().saturating_sub(fixed::LEVELS),
@@ -834,8 +788,6 @@ impl<'a, T: Coef> Strip<'a, T> {
         self.depth
     }
 
-    /// Bytes of band rows the strip holds at a time, at `halves` half block rows of each
-    /// band, in the words they are decoded into.
     pub(super) fn bytes(&self, halves: u64) -> u64 {
         let held = |c: &Cache<T>| {
             let r = c.band.rect;
@@ -850,8 +802,6 @@ impl<'a, T: Coef> Strip<'a, T> {
         self.caches.iter().map(held).sum::<u64>() * halves / 2
     }
 
-    /// Rows of each band that batch `i` has read: of the levels under `low`'s count through
-    /// `low`, of the rest through `chain`.
     pub(super) fn reads(
         low: Option<&Chain<f32>>,
         chain: &Chain<T>,
@@ -881,8 +831,6 @@ impl<'a, T: Coef> Strip<'a, T> {
         }
     }
 
-    /// The chunks that a batch reading rows `rows` of each band reads, after a batch that
-    /// read `above` of them.
     pub(super) fn seen(&self, above: Option<&[u32]>, rows: &[u32], seen: &mut Seen<T>) {
         seen.clear();
         for (i, (c, &n)) in self.caches.iter().zip(rows).enumerate() {
@@ -899,8 +847,6 @@ impl<'a, T: Coef> Strip<'a, T> {
         }
     }
 
-    /// Column of each band of `w`, a window inside the one this strip was made for, in the
-    /// rows this strip holds.
     pub(super) fn offsets(&self, w: &Window) -> Vec<usize> {
         let mut rects = vec![w.base()];
         for (q, quad) in w.plan.quads.iter().enumerate() {
@@ -930,8 +876,6 @@ impl<'a, T: Coef> Strip<'a, T> {
         self.halves(seen, full, at, k, b, j, row, Cache::row)
     }
 
-    /// Loads the halves of a row of level `k` through `put`, which takes a band's cache, a
-    /// row of it, the first column and where the samples go.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     fn halves<U: Coef>(
@@ -963,12 +907,9 @@ impl<'a, T: Coef> Strip<'a, T> {
     }
 }
 
-/// The chunks of each band of a [`Strip`] that one batch reads, held while it is lifted:
-/// whoever plans may take others in and let read ones go meanwhile.
 #[derive(Default)]
 pub(super) struct Seen<T> {
     chunks: Vec<Chunk<T>>,
-    /// Where each band's chunks start, and an end.
     from: Vec<usize>,
 }
 
@@ -977,19 +918,16 @@ impl<T> Seen<T> {
         &self.chunks[self.from[band]..self.from[band + 1]]
     }
 
-    /// Lets the chunks go.
     pub(super) fn clear(&mut self) {
         self.chunks.clear();
         self.from.clear();
     }
 
-    /// Whether all the rows are decoded.
     pub(super) fn ready(&self) -> bool {
         self.chunks.iter().all(|c| c.data.get().is_some())
     }
 }
 
-/// Band rows of a [`Strip`] for one window of it.
 pub(super) struct Feed<'s, 'a, T> {
     pub(super) strip: &'s Strip<'a, T>,
     pub(super) seen: &'s Seen<T>,
@@ -1035,7 +973,6 @@ impl<T: Coef> Bands<T> for Feed<'_, '_, T> {
     }
 }
 
-/// Band rows of the floating-point levels of a strip whose upper levels are fixed.
 pub(super) struct Lower<'s, 'a, T> {
     pub(super) strip: &'s Strip<'a, T>,
     pub(super) seen: &'s Seen<T>,
@@ -1058,8 +995,6 @@ thread_local! {
     static LINE: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Band rows of the fixed levels of a strip: level `k` of them is level `base + k` of the
-/// strip, and the lowest takes its low-low rows from the last level of `low`.
 pub(super) struct Upper<'s, 'a, T> {
     pub(super) strip: &'s Strip<'a, T>,
     pub(super) seen: &'s Seen<T>,

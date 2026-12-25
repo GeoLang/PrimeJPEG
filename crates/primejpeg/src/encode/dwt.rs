@@ -1,6 +1,3 @@
-//! The forward wavelet transforms (T.800 F.4): 5/3 and 9/7 lifting over a whole plane, and as a
-//! stream that takes a component's rows as they come and hands band rows on.
-
 use crate::decode::dwt::{ALPHA, BETA, Cells, DELTA, GAMMA, Int, K, Lifting, Rows, lift, rows3};
 use crate::decode::geom::{self, Rect};
 use crate::decode::simd::wide;
@@ -130,8 +127,6 @@ pub(crate) fn analyze_float(l: &Lifting, buf: &mut [f64], i0: u32) {
     }
 }
 
-/// One-dimensional analysis of a line cut into cells of `dc` samples that share their corner
-/// samples (T.801 I.3.2.6): the inverse of [`Lifting::sso_synth_int`].
 pub(crate) fn analyze_sso_int<T: Int>(l: &Lifting, buf: &mut [T], i0: u32, dc: u32) {
     if buf.len() < 2 {
         return analyze_int(l, buf, i0);
@@ -153,7 +148,6 @@ pub(crate) fn analyze_sso_int<T: Int>(l: &Lifting, buf: &mut [T], i0: u32, dc: u
     }
 }
 
-/// [`analyze_sso_int`] in floating point: the inverse of [`Lifting::sso_synth_float`].
 pub(crate) fn analyze_sso_float(l: &Lifting, buf: &mut [f64], i0: u32, dc: u32) {
     if buf.len() < 2 {
         return analyze_float(l, buf, i0);
@@ -179,7 +173,6 @@ pub(crate) fn analyze_sso_float(l: &Lifting, buf: &mut [f64], i0: u32, dc: u32) 
     }
 }
 
-/// Splits `data` over `rect` with split code `split` into its parts, low part first.
 pub(crate) fn forward_split<T: Copy + Default>(
     data: &[T],
     rect: Rect,
@@ -189,7 +182,6 @@ pub(crate) fn forward_split<T: Copy + Default>(
     forward_split_two(data, rect, split, &line, &line)
 }
 
-/// [`forward_split`] with one line analysis for the rows and another for the columns.
 pub(crate) fn forward_split_two<T: Copy + Default>(
     data: &[T],
     rect: Rect,
@@ -293,7 +285,6 @@ pub(crate) fn forward_lines<T: Copy + Default>(
 
 const LIFTS: [f32; 4] = [ALPHA as f32, BETA as f32, GAMMA as f32, DELTA as f32];
 
-/// Sample type of a transform; lifting runs on `Work` values.
 pub(crate) trait Lift: Copy + Default + Send + Sync {
     type Work: Copy + Default + Send + Sync;
     const STEPS: usize;
@@ -301,13 +292,10 @@ pub(crate) trait Lift: Copy + Default + Send + Sync {
     fn narrow(w: Self::Work) -> Self;
     fn line(buf: &mut [Self::Work], i0: u32);
     fn lifting(k: &Lifting, buf: &mut [Self::Work], i0: u32);
-    /// Analysis of a line of single sample overlap cells of `dc` samples.
     fn sso(k: &Lifting, buf: &mut [Self::Work], i0: u32, dc: u32);
     fn vstep(step: usize, x: &mut [Self::Work], a: &[Self::Work], b: &[Self::Work]);
     fn vscale(row: &mut [Self::Work], high: bool);
     fn hlift(lo: &mut [Self::Work], hi: &mut [Self::Work], p: usize);
-    /// [`hrow`] on a faster path when there is one; false when the caller should take the
-    /// plain one.
     fn fused(_: &[Self], _: usize, _: bool, _: &mut Vec<Self>, _: &mut Vec<Self>) -> bool {
         false
     }
@@ -380,7 +368,6 @@ impl Lift for i32 {
     }
 }
 
-/// Reversible lifting of components of 30 bits and more, whose coefficients outgrow 32.
 impl Lift for i64 {
     type Work = i64;
     const STEPS: usize = 2;
@@ -432,8 +419,6 @@ impl Lift for i64 {
     }
 }
 
-/// Reversible 5/3 lifting on 16-bit lanes. Only exact while every intermediate sum fits, which
-/// [`short_levels`] decides from the input range.
 impl Lift for i16 {
     type Work = i16;
     const STEPS: usize = 2;
@@ -511,11 +496,6 @@ impl Lift for i16 {
     }
 }
 
-/// How many leading 5/3 levels can lift on 16-bit lanes when the samples entering the first one
-/// stay within `±bound`.
-///
-/// The widest intermediate of a level is the update sum of the horizontal pass, at most
-/// `8 * bound + 8`; the LL band entering the next level stays within `9 * bound / 4 + 4`.
 pub(crate) fn short_levels(mut bound: u64, levels: usize) -> usize {
     let mut n = 0;
     while n < levels && 8 * bound + 8 <= i16::MAX as u64 {
@@ -639,8 +619,6 @@ struct Shape {
     py: usize,
 }
 
-/// Rows `r0..r1` of a level from its rows `b0..` in `data`; `put(band, row, values)` gets the
-/// LL, HL, LH and HH outputs.
 #[inline(always)]
 fn stripe<T: Lift>(
     data: &[T],
@@ -678,8 +656,6 @@ fn split<W: Copy>(row: &[W], px: usize, lo: &mut Vec<W>, hi: &mut Vec<W>) {
     lo.extend_from_slice(tail);
 }
 
-/// Forward horizontal lifting of one row: splits `row` into its low and high samples, scales
-/// them as a low or `high` row of the vertical pass, lifts them and scales them again.
 pub(crate) fn hrow<T: Lift<Work = T>>(
     row: &[T],
     px: usize,
@@ -704,8 +680,6 @@ thread_local! {
     static EDGES: std::cell::RefCell<(Vec<f32>, Vec<f32>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
 }
 
-/// [`hrow`] for an even first sample: the interior on AVX-512, both ends on the plain path
-/// over a short piece of the row whose own cut lies outside the samples kept.
 #[cfg(target_arch = "x86_64")]
 fn hrow_f32(row: &[f32], px: usize, high: bool, lo: &mut Vec<f32>, hi: &mut Vec<f32>) -> bool {
     hrow_f32_on(crate::decode::simd::isa(), row, px, high, lo, hi)
@@ -737,7 +711,6 @@ fn hrow_f32_on(
     true
 }
 
-/// [`hrow`] for an even first sample, the interior on NEON.
 #[cfg(target_arch = "aarch64")]
 fn hrow_f32(row: &[f32], px: usize, high: bool, lo: &mut Vec<f32>, hi: &mut Vec<f32>) -> bool {
     let Some(tail) = ends_f32(row, px, high, lo, hi) else {
@@ -749,8 +722,6 @@ fn hrow_f32(row: &[f32], px: usize, high: bool, lo: &mut Vec<f32>, hi: &mut Vec<
     true
 }
 
-/// Sizes `lo` and `hi` for a row of an even first sample at least `8 EDGE` long and lifts both
-/// ends on the plain path; returns where the interior the kernels lift ends.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn ends_f32(
     row: &[f32],
@@ -786,7 +757,6 @@ fn ends_f32(
     Some(tail)
 }
 
-/// [`hrow_avx512`] four columns at a time.
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 unsafe fn hrow_neon(row: &[f32], high: bool, lo: &mut [f32], hi: &mut [f32], tail: usize) {
@@ -905,7 +875,6 @@ unsafe fn hrow_avx512(row: &[f32], high: bool, lo: &mut [f32], hi: &mut [f32], t
     let _ = ha1;
 }
 
-/// Even and odd samples of the 16 values at `p`, as two vectors of 8.
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
 unsafe fn halves_avx2(p: &[i32]) -> (std::arch::x86_64::__m256i, std::arch::x86_64::__m256i) {
@@ -923,7 +892,6 @@ unsafe fn halves_avx2(p: &[i32]) -> (std::arch::x86_64::__m256i, std::arch::x86_
     }
 }
 
-/// Lanes 1..8 of `a` then lane 0 of `b`.
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
 unsafe fn next_avx2(
@@ -935,7 +903,6 @@ unsafe fn next_avx2(
     unsafe { _mm256_alignr_epi8(_mm256_permute2x128_si256(a, b, 0x21), a, 4) }
 }
 
-/// Lane 7 of `a` then lanes 0..7 of `b`.
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
 unsafe fn prev_avx2(
@@ -947,7 +914,6 @@ unsafe fn prev_avx2(
     unsafe { _mm256_alignr_epi8(b, _mm256_permute2x128_si256(a, b, 0x21), 12) }
 }
 
-/// [`hrow_avx512`] on 8 lanes.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn hrow_avx2(row: &[f32], high: bool, lo: &mut [f32], hi: &mut [f32], tail: usize) {
@@ -1005,7 +971,6 @@ unsafe fn hrow_avx2(row: &[f32], high: bool, lo: &mut [f32], hi: &mut [f32], tai
     let _ = ha1;
 }
 
-/// `x + c * (a + b)` over whole rows.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f")]
 unsafe fn vstep_avx512(c: f32, x: &mut [f32], a: &[f32], b: &[f32]) {
@@ -1094,7 +1059,6 @@ thread_local! {
     static EDGES_I: std::cell::RefCell<(Vec<i32>, Vec<i32>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
 }
 
-/// [`hrow`] for reversible rows, laid out like [`hrow_f32`].
 #[cfg(target_arch = "x86_64")]
 fn hrow_i32(row: &[i32], px: usize, lo: &mut Vec<i32>, hi: &mut Vec<i32>) -> bool {
     hrow_i32_on(crate::decode::simd::isa(), row, px, lo, hi)
@@ -1190,7 +1154,6 @@ unsafe fn hrow_avx512_i32(row: &[i32], lo: &mut [i32], hi: &mut [i32], tail: usi
     }
 }
 
-/// [`hrow_avx512_i32`] on 8 lanes.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn hrow_avx2_i32(row: &[i32], lo: &mut [i32], hi: &mut [i32], tail: usize) {
@@ -1228,7 +1191,6 @@ unsafe fn hrow_avx2_i32(row: &[i32], lo: &mut [i32], hi: &mut [i32], tail: usize
     }
 }
 
-/// The 5/3 vertical step `s` over whole rows.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f")]
 unsafe fn vstep_avx512_i32(s: usize, x: &mut [i32], a: &[i32], b: &[i32]) {
@@ -1588,7 +1550,6 @@ thread_local! {
     static EDGES_S: std::cell::RefCell<(Vec<i16>, Vec<i16>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
 }
 
-/// [`hrow`] for reversible rows on 16-bit lanes, laid out like [`hrow_i32`].
 #[cfg(target_arch = "x86_64")]
 fn hrow_i16(row: &[i16], px: usize, lo: &mut Vec<i16>, hi: &mut Vec<i16>) -> bool {
     hrow_i16_on(crate::decode::simd::isa(), row, px, lo, hi)
@@ -1695,7 +1656,6 @@ unsafe fn hrow_avx512_i16(row: &[i16], lo: &mut [i16], hi: &mut [i16], tail: usi
     }
 }
 
-/// The even and odd samples of `p[..32]`, 16 each.
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
 unsafe fn halves_avx2_i16(p: &[i16]) -> (std::arch::x86_64::__m256i, std::arch::x86_64::__m256i) {
@@ -1713,7 +1673,6 @@ unsafe fn halves_avx2_i16(p: &[i16]) -> (std::arch::x86_64::__m256i, std::arch::
     }
 }
 
-/// [`hrow_avx2_i32`] on 16 lanes of 16 bits.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn hrow_avx2_i16(row: &[i16], lo: &mut [i16], hi: &mut [i16], tail: usize) {
@@ -1783,7 +1742,6 @@ pub(crate) fn regular(res: Rect, bands: [Rect; 4]) -> bool {
             .all(|((x, y), r)| (r.x0, r.x1) == x && (r.y0, r.y1) == y)
 }
 
-/// One level of the forward transform: vertical then horizontal lifting, in row bands.
 pub(crate) fn forward_2d<T: Lift>(data: &[T], res: Rect, bands: [Rect; 4]) -> Split<T> {
     let w = res.width() as usize;
     let h = res.height() as usize;
@@ -1830,8 +1788,6 @@ pub(crate) fn forward_2d<T: Lift>(data: &[T], res: Rect, bands: [Rect; 4]) -> Sp
     Split { ll, hl, lh, hh }
 }
 
-/// One level of the forward transform fed rows in order and lifted in place: each vertical
-/// step runs on a row once its neighbours are ready, and band rows come out in order.
 pub(crate) struct Stream<T: Lift> {
     res: Rect,
     bands: [Rect; 4],
@@ -1848,7 +1804,6 @@ pub(crate) struct Stream<T: Lift> {
 }
 
 const COLS: usize = 512;
-/// Dead rows a level buffer collects before they are dropped.
 const SLACK: usize = 8;
 
 impl<T: Lift<Work = T>> Stream<T> {
@@ -1874,7 +1829,6 @@ impl<T: Lift<Work = T>> Stream<T> {
         }
     }
 
-    /// Takes the next whole rows of the level; `put(band, rows)` gets finished band rows.
     pub fn push(&mut self, rows: &[T], put: &mut impl FnMut(usize, &[T])) {
         let n = rows.len() / self.shape.w;
         self.room(n).copy_from_slice(rows);
@@ -1882,7 +1836,6 @@ impl<T: Lift<Work = T>> Stream<T> {
         self.advance(put);
     }
 
-    /// Takes the next `n` rows, written in parallel by `fill(row, i)`.
     pub fn fill(
         &mut self,
         n: usize,
@@ -1904,7 +1857,6 @@ impl<T: Lift<Work = T>> Stream<T> {
         self.advance(put);
     }
 
-    /// Space for the next `n` rows after the buffered ones, dropping rows no step reads again.
     fn room(&mut self, n: usize) -> &mut [T] {
         let w = self.shape.w;
         let keep = self.at[..T::STEPS]
@@ -2069,7 +2021,6 @@ fn norm_1d(depth: u32, high: bool, reversible: bool) -> f64 {
     cur.iter().map(|v| v * v).sum::<f64>().sqrt()
 }
 
-/// Synthesis gain along one axis of a band `depth` halvings deep, high-pass at the last.
 pub(crate) fn axis_norm(depth: u32, high: bool, reversible: bool) -> f64 {
     const CAP: u32 = 14;
     type Seen = Vec<((u32, bool, bool), f64)>;
@@ -2094,8 +2045,6 @@ pub(crate) fn axis_norm(depth: u32, high: bool, reversible: bool) -> f64 {
     a * (a / b).powi((depth - CAP) as i32)
 }
 
-/// Largest analysis gain along one axis of a band `depth` halvings deep, high-pass at the
-/// last: the summed magnitudes of the cascaded filter, which no input in range can exceed.
 pub(crate) fn axis_bound(depth: u32, high: bool, reversible: bool) -> f64 {
     type Seen = Vec<((u32, bool, bool), f64)>;
     static SEEN: std::sync::Mutex<Seen> = std::sync::Mutex::new(Vec::new());
@@ -2339,7 +2288,6 @@ mod tests {
         assert_eq!(got, [whole.ll, whole.hl, whole.lh, whole.hh]);
     }
 
-    /// Vector units this machine runs, widest first, then the plain path.
     #[cfg(target_arch = "x86_64")]
     fn units() -> impl Iterator<Item = crate::decode::simd::Isa> + Clone {
         use crate::decode::simd::Isa;

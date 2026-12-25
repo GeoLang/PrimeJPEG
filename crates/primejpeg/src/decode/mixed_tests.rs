@@ -1,5 +1,3 @@
-//! Tests of tile-components that mix HT and classic code-blocks, on packets written by hand.
-
 use std::path::PathBuf;
 
 use super::t2::{self, CodeBlock, Tile};
@@ -147,8 +145,6 @@ fn block_segments(cb: &CodeBlock) -> Vec<(u32, &[u8])> {
         .collect()
 }
 
-/// A codestream of the grey fixture whose code-blocks are by turns those of its classic and of
-/// its HT coding, with how many it has of each and the picture's samples.
 fn mixed() -> Option<(Vec<u8>, [usize; 2], Vec<u8>)> {
     let (Some((cs_c, bytes_c, tile_c)), Some((cs_h, _, tile_h))) = (
         open("opj-grey-lossless.j2k"),
@@ -262,7 +258,6 @@ fn mixed() -> Option<(Vec<u8>, [usize; 2], Vec<u8>)> {
     Some((out, kinds, pixels.to_vec()))
 }
 
-/// How many classic and HT code-blocks the first tile-component of `file` has.
 fn kinds_of(file: &[u8]) -> [usize; 2] {
     let doc = Document::parse(file).unwrap();
     let tile = t2::read_tile(&doc.codestream, file, 0).unwrap();

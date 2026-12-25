@@ -1,8 +1,3 @@
-//! The row helpers and the sample kernel of the parent module for Arm, which has no bit
-//! deposit: the sample kernel's masks are fields of low bits that the stream fills in turn,
-//! so its deposits are shifts, and the refinement passes deposit a nibble at a time, as
-//! `deal` has it.
-
 use std::arch::aarch64::*;
 
 use super::{CTX, Lane, REC, ROW, Row, Scratch, load64};
@@ -11,7 +6,6 @@ pub(in crate::decode::ht) fn available() -> bool {
     true
 }
 
-/// `super::super::signed` over whole vectors; returns the samples done.
 pub(in crate::decode::ht) fn signed(
     src: &[u16],
     dst: &mut [i16],
@@ -44,7 +38,6 @@ pub(in crate::decode::ht) fn signed(
     8 * dst.len().min(src.len())
 }
 
-/// Adds `add[k]` to each of the 16 samples of row `r` whose bit is set in `m[k]`.
 #[inline]
 #[target_feature(enable = "neon")]
 pub(super) fn bump<const N: usize>(v: &mut [u16; 16], r: usize, m: [u64; N], add: [u16; N]) {
@@ -64,7 +57,6 @@ pub(super) fn bump<const N: usize>(v: &mut [u16; 16], r: usize, m: [u64; N], add
     }
 }
 
-/// Contexts of the next row from this row's entries.
 #[target_feature(enable = "neon")]
 pub(super) fn contexts(row: &mut Row, q8: usize) {
     let base = std::ptr::from_mut(row).cast::<u8>();
@@ -85,7 +77,6 @@ pub(super) fn contexts(row: &mut Row, q8: usize) {
     }
 }
 
-/// Clears the row's entries and prefixes and notes which quads have no context from above.
 #[target_feature(enable = "neon")]
 pub(super) fn row_begin(row: &mut Row, l: &Lane) {
     let q8 = l.shape.q8;
@@ -109,15 +100,6 @@ pub(super) fn row_begin(row: &mut Row, l: &Lane) {
     }
 }
 
-/// MagSgn of one quad row from the walk's row: two rows of 16-bit words, the sign in bit
-/// 15 and below it twice the magnitude with the half step above plane `p0`.
-///
-/// Every sample's bit count is known before any is read, so each quad of a group of eight
-/// takes its fields from its own window of the stream, without waiting on the quad before.
-///
-/// # Safety
-/// `ms` must be the lane's unstuffed MagSgn stream, readable `8 * q8 + 8` bytes past its
-/// end; `top` and `bottom` must have `2 * q8` words.
 #[target_feature(enable = "neon")]
 pub(super) unsafe fn samples(
     row: &Row,
@@ -245,12 +227,6 @@ pub(super) unsafe fn samples(
     l.ms_at = at.min(l.ms_end);
 }
 
-/// The sample words and `v | 1` where significant of a quad pair whose fields are at most
-/// nine bits, from bit `at` of `ms`: a sample to a 16-bit lane, its two bytes picked from
-/// the window by table.
-///
-/// # Safety
-/// `ms` must be readable 16 bytes from `at / 8`.
 #[inline(always)]
 unsafe fn pair_narrow(
     pair: [u32; 2],
@@ -316,13 +292,6 @@ unsafe fn pair_narrow(
     }
 }
 
-/// The sample words and `v | 1` where significant of four quads whose fields are at most
-/// eight bits, from bit `at` of `ms`, by two vectors of eight samples each: as
-/// [`pair_narrow`] has them, but with offsets, gathers and fields in byte lanes, sixteen
-/// samples at a time.
-///
-/// # Safety
-/// `ms` must be readable 32 bytes from `at / 8`.
 #[inline(always)]
 unsafe fn quads_bytes(
     quad: uint32x4_t,
@@ -385,11 +354,6 @@ unsafe fn quads_bytes(
     }
 }
 
-/// [`pair_narrow`] for fields of up to 15 bits: a sample to a 32-bit lane, each quad's
-/// fields shifted out of a 64-bit window.
-///
-/// # Safety
-/// `ms` must be readable 16 bytes from `at / 8`.
 #[inline(always)]
 unsafe fn pair_wide(
     pair: [u32; 2],

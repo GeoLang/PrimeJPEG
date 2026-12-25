@@ -1,12 +1,5 @@
-//! The walk of the parent module, as a macro so that it is built twice for Intel processors:
-//! over the AVX2 and bit deposit kernels, and over the plain ones for processors without.
-
-/// The walk and the passes after it, with the processor features its functions are built
-/// for on x86-64: `$wide` where the refinement passes run, `$narrow` elsewhere.
 macro_rules! walk {
     ($wide:literal, $narrow:literal) => {
-        /// Decodes `n` code-blocks, each handed to `done` as it completes: 16-bit words when it
-        /// went through the kernels here, `None` for `done` to decode some other way.
         pub(in crate::decode::ht) fn run(
             n: usize,
             with: With,
@@ -90,7 +83,6 @@ macro_rules! walk {
             }
         }
 
-        /// Runs a finished block's refinement and hands it over.
         #[cfg_attr(target_arch = "x86_64", target_feature(enable = $wide))]
         #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
         fn finish(
@@ -121,16 +113,6 @@ macro_rules! walk {
             done(i, Some(words), with);
         }
 
-        /// SigProp and, with a second pass, MagRef of `plane` over the block's words, a stripe of
-        /// four rows at a time.
-        ///
-        /// Sample bits of a stripe sit in words of 16 columns, bit `4 * column + row`, which is the
-        /// order the passes visit them in. A sample is a SigProp member when one of its eight
-        /// neighbours is significant: from the cleanup, from the stripe above, or earlier in this
-        /// pass. Members of four columns take their bits from the stream in visiting order, so the
-        /// members are deposited with one instruction, widened by the samples that turned
-        /// significant and deposited again until nothing changes; the signs of those four columns
-        /// follow in the stream.
         #[cfg_attr(target_arch = "x86_64", target_feature(enable = $wide))]
         #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
         fn refine(
@@ -268,10 +250,6 @@ macro_rules! walk {
             }
         }
 
-        /// Sets lane `k` up on a block, or returns `None` for a block the kernels here do not take.
-        ///
-        /// # Safety
-        /// `core` must be valid and lane `k` of it free.
         #[cfg_attr(target_arch = "x86_64", target_feature(enable = $narrow))]
         #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
         unsafe fn start(
@@ -367,14 +345,6 @@ macro_rules! walk {
             Some(l)
         }
 
-        /// One step of a block's walk in its first row or, without `FIRST`, a row below: a run of
-        /// quad pairs with no context and no MEL event stepped over, or a quad pair decoded, its two
-        /// context codewords and then its residual prefixes. `s` is the core and `lo` the offset of
-        /// the block's row in it.
-        ///
-        /// # Safety
-        /// The row at `lo` must be set up, pair `c.j` before its `end`, and the VLC stream have
-        /// four bytes a pair to its padded end.
         #[inline(always)]
         unsafe fn step<const FIRST: bool>(s: *mut u8, lo: usize, c: &mut Cursor) {
             // SAFETY: the offsets stay inside the row for a pair before `end`, the two table
@@ -445,10 +415,6 @@ macro_rules! walk {
             }
         }
 
-        /// Walks both lanes until one reaches the end of its pairs.
-        ///
-        /// # Safety
-        /// As [`step`] for both lanes.
         #[cfg_attr(target_arch = "x86_64", target_feature(enable = $narrow))]
         #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
         unsafe fn walk_two<const A: bool, const B: bool>(
@@ -470,10 +436,6 @@ macro_rules! walk {
             }
         }
 
-        /// Walks lane `k` to the end of its pairs.
-        ///
-        /// # Safety
-        /// As [`step`].
         #[cfg_attr(target_arch = "x86_64", target_feature(enable = $narrow))]
         #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
         unsafe fn walk_one<const FIRST: bool>(core: *mut Core, k: usize, a: &mut Cursor) {
@@ -489,11 +451,6 @@ macro_rules! walk {
             }
         }
 
-        /// Decodes any quad pair: of the first row or not, with its second quad or without.
-        /// Returns the MEL events it used beyond those its entries flag.
-        ///
-        /// # Safety
-        /// As [`step`], with pair `c.j` anywhere in the row.
         #[cfg_attr(target_arch = "x86_64", target_feature(enable = $narrow))]
         #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
         unsafe fn pair(row: &mut Row, first: bool, two: bool, c: &mut Cursor) -> usize {
@@ -538,11 +495,6 @@ macro_rules! walk {
             extra
         }
 
-        /// Takes lane `k` from the end of its interleaved pairs to its next ones: the pairs left to
-        /// [`pair`], then at a row's end the samples and the next row. False once the block is done.
-        ///
-        /// # Safety
-        /// The lane must have been set up on row `k` of `core` and on `slot`.
         #[cfg_attr(target_arch = "x86_64", target_feature(enable = $narrow))]
         #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
         unsafe fn advance(

@@ -19,6 +19,6 @@ RUSTFLAGS="${RUSTFLAGS:-} $FEATURES,+atomics,+bulk-memory,+mutable-globals $SHAR
   wasm-pack build "$CRATE" --release --target web --no-pack --out-dir "$OUT/threads" -- -Z build-std=panic_abort,std
 
 rm "$OUT"/*/.gitignore "$OUT"/*/*.d.ts
-cp "$CRATE"/npm/* "$CRATE/README.md" "$ROOT/LICENSE" "$ROOT/NOTICE" "$OUT/"
+cp "$CRATE"/npm/* "$ROOT/LICENSE" "$ROOT/NOTICE" "$OUT/"
 VERSION="$(cargo pkgid --manifest-path "$CRATE/Cargo.toml" | sed 's/.*[#@]//')"
 sed -i.bak "s/\"version\": \"0.0.0\"/\"version\": \"$VERSION\"/" "$OUT/package.json" && rm "$OUT/package.json.bak"

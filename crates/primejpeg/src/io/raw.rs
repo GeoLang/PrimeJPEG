@@ -1,30 +1,20 @@
-//! Planar raw samples of any size, depth, sign, byte order and sub-sampling.
-
 use super::rows::RowSource;
 use super::source::Behind;
 use super::{Raster, Samples, Source, budget};
 use crate::decode::{Component, Image};
 use crate::error::{Error, Result};
 
-/// Raw layout, written `W,H,C,BITS,s|u[,be|le][@DXxDY,...]`; big-endian by default.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
-    /// Full-resolution width.
     pub width: u32,
-    /// Full-resolution height.
     pub height: u32,
-    /// Bits per sample, 1 to 31, stored in whole bytes.
     pub bits: u8,
-    /// Samples are two's complement.
     pub signed: bool,
-    /// Multi-byte samples are little-endian.
     pub little: bool,
-    /// Sub-sampling of each component.
     pub sampling: Vec<(u8, u8)>,
 }
 
 impl Layout {
-    /// Parses `W,H,C,BITS,s|u[,be|le][@DXxDY,...]`; one factor applies to every component.
     pub fn parse(v: &str) -> Result<Layout> {
         let bad = || Error::invalid("raw layout", v.to_string());
         let (head, sub) = v.split_once('@').unwrap_or((v, ""));
@@ -96,7 +86,6 @@ impl Layout {
         self.bits.div_ceil(8) as usize
     }
 
-    /// Bytes one image takes.
     pub fn image_bytes(&self) -> usize {
         self.planes()
             .map(|(w, h)| w as usize * h as usize)
@@ -105,7 +94,6 @@ impl Layout {
     }
 }
 
-/// Unpacks planar raw sample bytes `body` laid out as `l` into `out`.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512bw")]
 unsafe fn unpack_u8_avx512(body: &[u8], out: &mut [i32], mask: u8) {
@@ -410,7 +398,6 @@ fn unpack_samples(body: &[u8], l: &Layout, out: &mut Vec<i32>) {
     }
 }
 
-/// Reads planar samples laid out as `l`.
 pub fn read(data: &[u8], l: &Layout) -> Result<Raster> {
     let size = l.size();
     let total: u64 = l.planes().map(|(w, h)| w as u64 * h as u64).sum();
@@ -441,7 +428,6 @@ pub fn read(data: &[u8], l: &Layout) -> Result<Raster> {
     Ok(r)
 }
 
-/// Planar raw rows pulled from `data` as they are needed, dropping read pages behind each plane.
 pub struct Rows {
     data: Source,
     layout: Layout,
@@ -462,7 +448,6 @@ impl std::fmt::Debug for Rows {
 }
 
 impl Rows {
-    /// Streams one image laid out as `l` starting at byte `offset` in `data`.
     pub fn new(data: Source, l: &Layout, offset: usize) -> Result<Rows> {
         let size = l.size();
         let total: u64 = l.planes().map(|(w, h)| w as u64 * h as u64).sum();
@@ -558,7 +543,6 @@ impl RowSource for Rows {
     }
 }
 
-/// Writes the channels of `r` as planar samples laid out as `l`.
 pub fn write(r: &Raster, l: &Layout) -> Result<Vec<u8>> {
     let comps = &r.image.components;
     let fits = comps.len() == l.sampling.len()

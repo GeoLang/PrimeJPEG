@@ -1,5 +1,3 @@
-//! PFM (portable float map) reader and writer.
-
 use super::{Raster, Samples, budget};
 use crate::decode::{Component, Image};
 use crate::error::{Error, Result};
@@ -8,7 +6,6 @@ fn bad(detail: impl Into<String>) -> Error {
     Error::invalid("PFM", detail)
 }
 
-/// Reads a grey (`Pf`) or RGB (`PF`) float map of either byte order.
 pub fn read(data: &[u8]) -> Result<Raster> {
     let mut fields = Vec::new();
     let mut at = 0;
@@ -69,7 +66,6 @@ pub fn read(data: &[u8]) -> Result<Raster> {
     Ok(Raster::new(Image { components }, n, false, Samples::Float))
 }
 
-/// Writes a little-endian float map; integer samples are normalized to 0..1.
 pub fn write(r: &Raster) -> Result<Vec<u8>> {
     let first = r.uniform("PFM output")?;
     let n = r.image.components.len();
