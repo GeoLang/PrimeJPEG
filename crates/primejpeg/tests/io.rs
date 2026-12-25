@@ -1416,6 +1416,80 @@ fn a_view_walks_only_the_tile_parts_it_needs() {
     );
 }
 
+fn small_tiles(options: Options) -> Vec<u8> {
+    let image = Image {
+        components: vec![plane(1024, 768, 8, 5, false)],
+    };
+    let options = Options {
+        tile_size: Some((256, 256)),
+        tlm: true,
+        ..options
+    };
+    encode::encode(&image, &options).unwrap()
+}
+
+fn view_of_tile(doc: &Document, tile: u32) -> View {
+    View {
+        region: Some(doc.tile_region(tile).unwrap()),
+        ..View::default()
+    }
+}
+
+#[test]
+fn a_view_seeks_to_its_tiles_with_tlm() {
+    let split_parts = Options {
+        tile_part_bytes: Some(2000),
+        interleave: true,
+        ..Options::default()
+    };
+    for (options, name) in [
+        (Options::default(), "seek.j2c"),
+        (split_parts, "seek_parts.j2c"),
+    ] {
+        let bytes = small_tiles(options);
+        let path = dir().join(name);
+        std::fs::write(&path, &bytes).unwrap();
+        let source = io::Source::open(&path).unwrap();
+        let eager = Document::parse(&bytes).unwrap();
+        let mut lazy = Document::parse_main_header(&source).unwrap();
+        let mut walked = 0;
+        for tile in [11, 2] {
+            let view = view_of_tile(&eager, tile);
+            lazy.walk_view(&source, &view).unwrap();
+            walked += eager.codestream.parts(tile).count();
+            assert_eq!(lazy.codestream.tile_parts.len(), walked, "{name}");
+            assert!(lazy.codestream.parts(tile).eq(eager.codestream.parts(tile)));
+            assert_eq!(
+                lazy.decode_view(&source, &view).unwrap().components[0].data,
+                eager.decode_view(&bytes, &view).unwrap().components[0].data
+            );
+        }
+        lazy.walk_view(&source, &View::default()).unwrap();
+        assert_eq!(lazy.codestream, eager.codestream);
+    }
+}
+
+#[test]
+fn a_view_of_a_file_with_wrong_tlm_lengths_decodes() {
+    let bytes = small_tiles(Options::default());
+    let eager = Document::parse(&bytes).unwrap();
+    let mut lazy = Document::parse_main_header(&bytes).unwrap();
+    let first = view_of_tile(&eager, 0);
+    lazy.walk_view(&bytes, &first).unwrap();
+    let entries = &mut lazy.codestream.tlm[0].1;
+    entries[4].length += 1;
+    entries[5].length -= 1;
+    let sixth = view_of_tile(&eager, 5);
+    lazy.walk_view(&bytes, &sixth).unwrap();
+    assert_eq!(lazy.codestream.warnings.len(), 1);
+    for view in [first, sixth] {
+        assert_eq!(
+            lazy.decode_view(&bytes, &view).unwrap().components[0].data,
+            eager.decode_view(&bytes, &view).unwrap().components[0].data
+        );
+    }
+}
+
 #[test]
 fn a_view_past_the_walk_fails() {
     let bytes = many_packet_tiles();
@@ -1515,6 +1589,19 @@ fn fetched_region_decodes_match_decodes_from_bytes() {
         ..Options::default()
     };
     fetched_views_match_bytes(&encode::encode(&image, &parts).unwrap(), "fetch_parts.j2c");
+    let tlm = small_tiles(Options::default());
+    fetched_views_match_bytes(&tlm[..tlm.len() * 2 / 3], "fetch_tlm_cut.j2c");
+    let packed = Options {
+        packed: Some(encode::Packed::Main),
+        ..Options::default()
+    };
+    fetched_views_match_bytes(&small_tiles(packed), "fetch_tlm_ppm.j2c");
+    let plm = Options {
+        plm: true,
+        precincts: vec![(7, 7)],
+        ..Options::default()
+    };
+    fetched_views_match_bytes(&small_tiles(plm), "fetch_tlm_plm.j2c");
     let conformance = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance");
     let mut files = 0;
     for entry in walk(&conformance) {

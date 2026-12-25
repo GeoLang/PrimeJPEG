@@ -333,12 +333,15 @@ impl Document {
 
     /// Finds the tile-parts `view` needs, after [`Document::parse_main_header`].
     pub fn walk_view(&mut self, file: &[u8], view: &View) -> Result<()> {
-        let area = self.window(view.region)?;
-        let tiles = tiles_over(&self.codestream.siz, area);
         let data = match &self.assembled {
             Some(v) => v.as_slice(),
             None => &file[self.codestream_offset..],
         };
+        if view.region.is_none() {
+            return self.codestream.walk_all(data);
+        }
+        let area = self.window(view.region)?;
+        let tiles = tiles_over(&self.codestream.siz, area);
         self.codestream.walk_through(data, &tiles)
     }
 

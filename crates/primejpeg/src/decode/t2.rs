@@ -448,7 +448,9 @@ fn read_passes(bits: &mut BitReader) -> Result<u32> {
     Ok(37 + bits.bits(7)?)
 }
 
-type SortKey = ((u64, u64, u64, u64), (u64, u64, u64));
+fn sort_key(fields: [u32; 4]) -> u128 {
+    fields.iter().fold(0, |key, &f| key << 32 | f as u128)
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct PacketId {
@@ -500,8 +502,7 @@ pub(crate) fn packet_order(
             .filter(|res| res.r >= rs && res.r < re)
             .map(|res| res.precinct_count() as usize)
             .sum();
-        // A precinct's place in the order, before its layers and after them.
-        let mut cells: Vec<(SortKey, PacketId)> = Vec::with_capacity(count.min(1 << 20));
+        let mut cells: Vec<(u128, PacketId)> = Vec::with_capacity(count.min(1 << 20));
         for (c, tc) in comps.iter().enumerate().take(ce).skip(cs) {
             for res in tc
                 .resolutions
@@ -526,22 +527,26 @@ pub(crate) fn packet_order(
                             .saturating_mul(tc.dy as u64)
                             .saturating_add(res.ay as u64)
                     };
-                    let (r, c64, p64) = (res.r as u64, c as u64, p as u64);
-                    let key = match prog {
-                        Progression::Lrcp => ((0, 0, 0, 0), (r, c64, p64)),
-                        Progression::Rlcp => ((r, 0, 0, 0), (c64, p64, 0)),
-                        Progression::Rpcl => ((r, y, x, c64), (0, 0, 0)),
-                        Progression::Pcrl => ((y, x, c64, r), (0, 0, 0)),
-                        Progression::Cprl => ((c64, y, x, r), (0, 0, 0)),
-                    };
+                    let on_grid = |v: u64| v.min(u32::MAX as u64) as u32;
+                    let (x, y, r, component) = (on_grid(x), on_grid(y), res.r, c as u32);
+                    let key = sort_key(match prog {
+                        Progression::Lrcp | Progression::Rlcp => [r, component, p, 0],
+                        Progression::Rpcl => [r, y, x, component],
+                        Progression::Pcrl => [y, x, component, r],
+                        Progression::Cprl => [component, y, x, r],
+                    });
                     let layer = 0;
-                    let r = res.r;
                     cells.push((key, PacketId { layer, r, c, p }));
                 }
             }
         }
         cells.sort_by_key(|(k, _)| *k);
-        for group in cells.chunk_by(|a, b| a.0.0 == b.0.0) {
+        let share_layers = |a: &(u128, PacketId), b: &(u128, PacketId)| match prog {
+            Progression::Lrcp => true,
+            Progression::Rlcp => a.1.r == b.1.r,
+            Progression::Rpcl | Progression::Pcrl | Progression::Cprl => a.0 == b.0,
+        };
+        for group in cells.chunk_by(share_layers) {
             for layer in 0..le {
                 for &(_, id) in group {
                     if entries.len() == 1 || seen.insert((layer, id.r, id.c, id.p)) {
@@ -559,7 +564,7 @@ pub(crate) fn packet_order(
 
 /// Reads every packet of tile `tile_index`.
 pub fn read_tile(cs: &Codestream, data: &[u8], tile_index: u32) -> Result<Tile> {
-    read_tile_spans(cs, data, tile_index, None, None, false)
+    read_tile_spans(cs, data, tile_index, None, None, false, None)
 }
 
 /// Packets a decode reads, per component, resolution and precinct; `None` for every one.
@@ -574,8 +579,9 @@ pub(crate) fn read_tile_lazy(
     tile_index: u32,
     reduce: u32,
     need: Need,
+    plan: Option<TilePlan>,
 ) -> Result<Tile> {
-    let mut tile = read_tile_spans(cs, data, tile_index, None, Some(need), false)?;
+    let mut tile = read_tile_spans(cs, data, tile_index, None, Some(need), false, plan)?;
     super::image::tolerate(cs, &mut tile, reduce);
     Ok(tile)
 }
@@ -713,7 +719,7 @@ pub struct PacketSpan {
 /// Packets of a tile in codestream order.
 pub fn packet_spans(cs: &Codestream, data: &[u8], tile_index: u32) -> Result<Vec<PacketSpan>> {
     let mut spans = Vec::new();
-    read_tile_spans(cs, data, tile_index, Some(&mut spans), None, false)?;
+    read_tile_spans(cs, data, tile_index, Some(&mut spans), None, false, None)?;
     Ok(spans.into_iter().map(|(s, _)| s).collect())
 }
 
@@ -724,7 +730,7 @@ pub fn packet_lengths(
     tile_index: u32,
 ) -> Result<(Tile, Vec<(PacketSpan, Lengths)>)> {
     let mut spans = Vec::new();
-    let tile = read_tile_spans(cs, data, tile_index, Some(&mut spans), None, false)?;
+    let tile = read_tile_spans(cs, data, tile_index, Some(&mut spans), None, false, None)?;
     Ok((tile, spans))
 }
 
@@ -732,33 +738,46 @@ pub fn packet_lengths(
 /// the tile is read a part at a time.
 type Piece<'a> = (usize, &'a [u8], Option<Range<usize>>);
 
+pub(crate) struct TilePlan {
+    tile: Tile,
+    wanted: Vec<Vec<Vec<bool>>>,
+    lengths: Vec<usize>,
+    packets: Vec<PacketId>,
+}
+
 pub(crate) fn wanted_spans(
     cs: &Codestream,
     data: &[u8],
     tile_index: u32,
     need: Need,
-) -> Result<Vec<Range<usize>>> {
+) -> Result<(Vec<Range<usize>>, Option<TilePlan>)> {
     let parts: Vec<_> = cs.parts(tile_index).collect();
     let whole: Vec<Range<usize>> = parts.iter().map(|p| p.data.clone()).collect();
     if !cs.ppm.is_empty() || parts.iter().any(|p| !p.ppt.is_empty()) {
-        return Ok(whole);
+        return Ok((whole, None));
+    }
+    if cs.plm.is_empty() && parts.iter().all(|p| p.plt.is_empty()) {
+        return Ok((whole, None));
     }
     let tile = tile_shell(cs, tile_index, &parts)?;
     let Some(wanted) = need(&tile) else {
-        return Ok(whole);
-    };
-    let Some(lens) = plt_lengths(cs, data, &parts) else {
-        return Ok(whole);
+        return Ok((whole, None));
     };
     let total: usize = whole.iter().map(Range::len).sum();
     let layers = tile_cod(cs, &parts)
         .layers
         .min(total.min(u16::MAX as usize) as u16);
-    let packets = tile_packets(cs, &tile, &parts, layers, data.len());
+    let (lengths, packets) = rayon::join(
+        || plt_lengths(cs, data, &parts),
+        || tile_packets(cs, &tile, &parts, layers, data.len()),
+    );
+    let Some(lengths) = lengths else {
+        return Ok((whole, None));
+    };
     let mut spans = Vec::new();
     let mut pos = 0;
     for (k, id) in packets.iter().enumerate() {
-        let Some(&len) = lens.get(k) else {
+        let Some(&len) = lengths.get(k) else {
             spans.extend(file_spans(&whole, pos..total));
             break;
         };
@@ -773,7 +792,13 @@ pub(crate) fn wanted_spans(
             break;
         }
     }
-    Ok(spans)
+    let plan = TilePlan {
+        tile,
+        wanted,
+        lengths,
+        packets,
+    };
+    Ok((spans, Some(plan)))
 }
 
 fn file_spans(parts: &[Range<usize>], packet_bytes: Range<usize>) -> Vec<Range<usize>> {
@@ -912,9 +937,13 @@ fn read_tile_spans(
     mut spans: Option<&mut Vec<(PacketSpan, Lengths)>>,
     need: Option<Need>,
     joined: bool,
+    plan: Option<TilePlan>,
 ) -> Result<Tile> {
     let parts: Vec<_> = cs.parts(tile_index).collect();
-    let mut tile = tile_shell(cs, tile_index, &parts)?;
+    let (mut tile, planned) = match plan {
+        Some(p) => (p.tile, Some((p.wanted, p.lengths, p.packets))),
+        None => (tile_shell(cs, tile_index, &parts)?, None),
+    };
 
     // A tile in parts that a decode reads where it lies is read a part at a time, each
     // holding whole packets, rather than joined in a copy as large as the tile; a packet
@@ -975,13 +1004,20 @@ fn read_tile_spans(
     let cod = tile_cod(cs, &parts);
     let available = total + headers.as_ref().map_or(0, Vec::len);
     let layers = cod.layers.min(available.min(u16::MAX as usize) as u16);
-    let packets = tile_packets(cs, &tile, &parts, layers, data.len());
     // A decode that needs every packet is told so by no list at all.
     let lazy = need.is_some();
-    let wanted = need.and_then(|need| need(&tile));
+    let (packets, wanted, planned_lengths) = match planned {
+        Some((wanted, lengths, packets)) => (packets, Some(wanted), Some(lengths)),
+        None => {
+            let packets = tile_packets(cs, &tile, &parts, layers, data.len());
+            (packets, need.and_then(|need| need(&tile)), None)
+        }
+    };
     let mut skip = match &wanted {
         _ if headers.is_some() => None,
-        Some(w) => plt_lengths(cs, data, &parts).map(|l| (l, w.clone())),
+        Some(w) => planned_lengths
+            .or_else(|| plt_lengths(cs, data, &parts))
+            .map(|l| (l, w.clone())),
         None if lazy && body.len() >= SPLIT => {
             let every = |tc: &TileComponent| {
                 let res = tc.resolutions.iter();
@@ -1169,7 +1205,7 @@ fn read_tile_spans(
         })?,
     };
     if joined {
-        return read_tile_spans(cs, data, tile_index, None, need, true);
+        return read_tile_spans(cs, data, tile_index, None, need, true, None);
     }
     tile.bytes_used = pos;
     // A tile read in full has the tables of every precinct, for those who go through them

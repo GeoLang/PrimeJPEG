@@ -133,6 +133,24 @@ impl<'a, const LEAN: bool> Mq<'a, LEAN> {
     /// BYTEIN (T.800 C.3.4) until the register is full: a byte after 0xFF brings seven bits, and at
     /// a marker, 0xFF before a byte above 0x8F, ones are fed and no byte is passed.
     fn fill(mut self) -> Self {
+        if let Some(&next) = self.data.get(self.pos..).and_then(<[u8]>::first_chunk::<8>) {
+            let next = u64::from_be_bytes(next);
+            let zeros_for_ff = !next;
+            let has_ff = zeros_for_ff.wrapping_sub(0x0101_0101_0101_0101) & next;
+            if has_ff & 0x8080_8080_8080_8080 == 0 {
+                let taken = (40 - self.ct) / 8 + 1;
+                let six_bytes = next << 8 >> 16;
+                let kept = six_bytes >> (48 - 8 * taken) << (48 - 8 * taken);
+                self.c = self.c.wrapping_add(kept >> self.ct);
+                self.ct += 8 * taken;
+                self.pos += taken as usize;
+                return self;
+            }
+        }
+        self.fill_by_bytes()
+    }
+
+    fn fill_by_bytes(mut self) -> Self {
         while self.ct <= 40 {
             let b = self.byte(self.pos);
             let n = self.byte(self.pos + 1);
@@ -240,5 +258,36 @@ impl<'a> RawDecoder<'a> {
         }
         self.ct -= 1;
         (self.c >> self.ct) & 1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filling_eight_bytes_at_once_matches_filling_by_bytes() {
+        let mut data: Vec<u8> = (0..4096u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+            .collect();
+        data[1000..1004].copy_from_slice(&[0xFF, 0x12, 0xFF, 0x8F]);
+        data[3000..3002].copy_from_slice(&[0xFF, 0x90]);
+        for pos in 0..data.len() + 2 {
+            for ct in 0..=15 {
+                let start: Mq = Mq {
+                    data: &data,
+                    pos,
+                    a: 0x8000,
+                    c: 0x1234 << 48,
+                    ct,
+                };
+                let (fast, slow) = (start.fill(), start.fill_by_bytes());
+                assert_eq!(
+                    (fast.pos, fast.c, fast.ct),
+                    (slow.pos, slow.c, slow.ct),
+                    "byte {pos}, {ct} bits held"
+                );
+            }
+        }
     }
 }

@@ -1,6 +1,6 @@
 # PrimeJPEG for Python
 
-The fastest open-source JPEG 2000 codec, with HTJ2K decoding. Written in Rust, released under Apache 2.0.
+The fastest open-source JPEG 2000 codec, with HTJ2K decoding. Written in Rust, released under AGPL 3.0, with parts under Apache 2.0.
 
 ```sh
 pip install primejpeg

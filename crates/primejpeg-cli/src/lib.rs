@@ -1114,7 +1114,7 @@ fn write_decoded(
         (Some(c), _) => Document::parse_codestream(data, c)?,
         (None, Some(l)) => Document::parse_layer(data, l)?,
         _ if d.strict => Document::parse_strict(data)?,
-        _ => Document::parse(data)?,
+        _ => Document::parse_main_header(data)?,
     };
     if let Some(b) = d.budget {
         let siz = &doc.codestream.siz;
@@ -1169,6 +1169,7 @@ fn write_decoded(
         view.reduce = (0..=levels).rev().find(enough).unwrap_or(0);
         target = Some((tw, th));
     }
+    doc.walk_view(data, &view)?;
     let turned = d.orient != Orientation::default();
     if whole || d.picks() || d.raw.is_some() || target.is_some() || turned {
         return write_whole(input, &doc, data, output, &view, d, target);

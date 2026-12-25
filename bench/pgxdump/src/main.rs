@@ -31,7 +31,8 @@ fn run(
     view: View,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let data = primejpeg::io::Source::open(input)?;
-    let mut doc = Document::parse(&data)?;
+    let mut doc = Document::parse_main_header(&data)?;
+    doc.walk_view(&data, &view)?;
     doc.codestream.precise = precise;
     let Some(stem) = stem else {
         if !sum {

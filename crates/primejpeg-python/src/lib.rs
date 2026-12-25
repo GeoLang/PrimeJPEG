@@ -194,7 +194,8 @@ fn decode(
     };
     let px = py
         .detach(|| {
-            Document::parse(&bytes).and_then(|mut doc| {
+            Document::parse_main_header(&bytes).and_then(|mut doc| {
+                doc.walk_view(&bytes, &view)?;
                 doc.codestream.exact = exact;
                 doc.codestream.precise = precise;
                 doc.pixels(&bytes, &view, &out)

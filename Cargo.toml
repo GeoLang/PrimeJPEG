@@ -5,7 +5,7 @@ members = ["crates/primejpeg", "crates/primejpeg-cli", "crates/primejpeg-capi", 
 [workspace.package]
 version = "0.1.5"
 edition = "2024"
-license = "Apache-2.0"
+license = "AGPL-3.0-only AND Apache-2.0"
 authors = ["Abdullah Alam <alam@bentopdf.com>"]
 homepage = "https://primejpeg.bentopdf.com"
 repository = "https://github.com/GeoLang/PrimeJPEG"

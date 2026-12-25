@@ -17,6 +17,14 @@
   failed before, so Linux mapped them 4 KB at a time.
 - `libopenjp2` writes to each huge page of its decoded components from one thread before decoding,
   so Linux clears it once. Threads that wrote to a new page together each cleared a copy.
+- `Document::walk_view` goes straight to the tiles of a region when the file has TLM markers. It
+  checks each tile-part header it reads, and walks the whole file with a warning when the TLM
+  lengths do not match.
+- The command-line tool and the Python and Node.js packages read only the tile-part headers that
+  a region decode needs. Damage elsewhere in the file is then not reported.
+- This version is licensed under AGPL 3.0 (`LICENSE`). The code from
+  https://github.com/alam00000/PrimeJPEG stays under Apache 2.0. `NOTICE` has both
+  licenses.
 
 ## 0.1.5
 

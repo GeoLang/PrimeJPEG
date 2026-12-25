@@ -174,7 +174,7 @@ impl Task for Decode {
 
     fn compute(&mut self) -> Result<Pixels> {
         let o = &self.options;
-        let mut doc = Document::parse(&self.data).map_err(err)?;
+        let mut doc = Document::parse_main_header(&self.data).map_err(err)?;
         doc.codestream.exact = o.exact.unwrap_or(false);
         doc.codestream.precise = o.precise.unwrap_or(false);
         let view = View {
@@ -196,6 +196,7 @@ impl Task for Decode {
             interleaved: o.interleaved.unwrap_or(true),
             colour: o.colour.unwrap_or(false),
         };
+        doc.walk_view(&self.data, &view).map_err(err)?;
         doc.pixels(&self.data, &view, &output).map_err(err)
     }
 

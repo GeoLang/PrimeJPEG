@@ -16,6 +16,7 @@ use crate::error::{Error, Result};
 use crate::io::source;
 use crate::sched::{self, Scope};
 use rayon::prelude::*;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -367,34 +368,51 @@ struct Side {
 
 pub(super) type Sink<'a> = &'a mut (dyn FnMut(&mut Out) -> Result<()> + Send);
 
+struct Fetched {
+    file: source::Fetch,
+    plans: TilePlans,
+}
+
+#[derive(Default)]
+struct TilePlans(BTreeMap<u32, Mutex<Option<t2::TilePlan>>>);
+
+impl TilePlans {
+    fn take(&self, tile: u32) -> Option<t2::TilePlan> {
+        self.0.get(&tile).and_then(|p| sched::lock(p).take())
+    }
+}
+
 fn fetch_region(
     cs: &Codestream,
     data: &[u8],
     reduce: u32,
     bands: &[Rect],
     needed: &[(u32, u32)],
-) -> Result<Option<source::Fetch>> {
-    let Some(mut fetch) = source::Fetch::over(data)? else {
+) -> Result<Option<Fetched>> {
+    let Some(mut file) = source::Fetch::over(data)? else {
         return Ok(None);
     };
-    let main_header = 0..cs.tile_parts.first().map_or(data.len(), |p| p.offset);
     let tile_part_headers = needed
         .iter()
         .flat_map(|&(_, t)| cs.parts(t).map(|p| p.offset..p.data.start));
-    fetch.fill(
-        std::iter::once(main_header)
+    file.fill(
+        std::iter::once(0..cs.main_header_end)
             .chain(tile_part_headers)
             .collect(),
     )?;
-    let spans = needed
+    let (spans, plans): (Vec<_>, Vec<_>) = needed
         .par_iter()
         .map(|&(q, t)| {
             let band = bands[q as usize];
-            t2::wanted_spans(cs, fetch.bytes(), t, &|tile| wanted(cs, tile, reduce, band))
+            t2::wanted_spans(cs, file.bytes(), t, &|tile| wanted(cs, tile, reduce, band))
         })
-        .collect::<Result<Vec<_>>>()?;
-    fetch.fill(spans.into_iter().flatten().collect())?;
-    Ok(Some(fetch))
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .unzip();
+    file.fill(spans.into_iter().flatten().collect())?;
+    let tiles = needed.iter().map(|&(_, t)| t);
+    let plans = TilePlans(tiles.zip(plans.into_iter().map(Mutex::new)).collect());
+    Ok(Some(Fetched { file, plans }))
 }
 
 pub(super) fn stream(
@@ -495,17 +513,31 @@ fn stream_with(
             .collect()
     };
     let needed: Vec<(u32, u32)> = rows.iter().flat_map(|g| tiles(g)).collect();
-    let fetched = match area != geom::image_rect(siz) {
+    let has_packet_lengths = needed
+        .iter()
+        .any(|&(_, t)| cs.parts(t).any(|p| !p.plt.is_empty()));
+    let fetches_bytes = reduce == 0 || has_packet_lengths || !cs.plm.is_empty();
+    let fetched = match area != geom::image_rect(siz) && fetches_bytes {
         true => fetch_region(cs, data, reduce, &bands, &needed)?,
         false => None,
     };
-    let data = fetched.as_ref().map_or(data, source::Fetch::bytes);
+    let no_plans = TilePlans::default();
+    let (data, plans) = fetched
+        .as_ref()
+        .map_or((data, &no_plans), |f| (f.file.bytes(), &f.plans));
     let read = |(q, t): (u32, u32)| {
         let band = bands[q as usize];
         let owned = geom::tile_owned(siz, t).intersect(&band);
         (
             owned,
-            t2::read_tile_lazy(cs, data, t, reduce, &|tile| wanted(cs, tile, reduce, band)),
+            t2::read_tile_lazy(
+                cs,
+                data,
+                t,
+                reduce,
+                &|tile| wanted(cs, tile, reduce, band),
+                plans.take(t),
+            ),
         )
     };
     // A lone thread gains nothing from reading the next row of tiles while this one is
@@ -515,7 +547,12 @@ fn stream_with(
     // needed again before the tiles are read.
     source::discard(data, 0..data.len());
     let threads = rayon::current_num_threads();
-    let count: usize = rows.iter().map(|g| tiles(g).len()).sum();
+    let count = needed.len();
+    let widest_row = needed
+        .chunk_by(|a, b| a.0 == b.0)
+        .map(<[_]>::len)
+        .max()
+        .unwrap_or(1);
     let comps = siz.components.len() as u64;
     let reduced = |v: u32| geom::ceil_shift(v, reduce) as u64;
     let px = reduced(siz.tile_width) * reduced(siz.tile_height);
@@ -526,7 +563,7 @@ fn stream_with(
     };
     // A row of tiles is held until its last tile is decoded: rows of whole tiles as 4-byte
     // samples and as handed on, others as handed on. Direct plane writes hold no row ring.
-    let open = threads.div_ceil(across as usize) as u64 + 1;
+    let open = threads.div_ceil(widest_row) as u64 + 1;
     let deep = siz.components.iter().any(|c| c.precision > 8);
     // Planes of rows of tiles decoded stripe by stripe are held at the samples' own size.
     let slim = planes.is_none() && big.is_none() && !whole && slim(cs, reduce, area);
@@ -559,6 +596,7 @@ fn stream_with(
         return by_tiles(
             cs,
             data,
+            plans,
             reduce,
             big,
             planes,
@@ -797,6 +835,7 @@ struct Row {
 fn by_tiles(
     cs: &Codestream,
     data: &[u8],
+    plans: &TilePlans,
     reduce: u32,
     big: Option<bool>,
     planes: Option<Planes<'_>>,
@@ -810,6 +849,7 @@ fn by_tiles(
     let job = Tiles {
         cs,
         data,
+        plans,
         reduce,
         rows,
         whole,
@@ -834,6 +874,7 @@ fn by_tiles(
         stop: AtomicBool::new(false),
         failed: Mutex::new(None),
         warned: Mutex::new(Vec::new()),
+        unstarted: AtomicUsize::new(rows.iter().map(|row| row.tiles.len()).sum()),
     };
     // Counted before any row starts: a row that finishes while the first ones are still
     // being started hands on from its own thread, and must not take one not yet started
@@ -1003,6 +1044,7 @@ impl Lane {
 struct Tiles<'r, 's> {
     cs: &'r Codestream,
     data: &'r [u8],
+    plans: &'r TilePlans,
     reduce: u32,
     rows: &'r [Row],
     /// Whether the tiles are decoded whole, into 4-byte samples, rather than stripe by
@@ -1022,6 +1064,7 @@ struct Tiles<'r, 's> {
     failed: Mutex<Option<Error>>,
     /// The warnings of each tile that had any.
     warned: Mutex<Vec<(u32, Vec<Error>)>>,
+    unstarted: AtomicUsize,
 }
 
 impl<'r> Tiles<'r, '_> {
@@ -1067,9 +1110,17 @@ impl<'r> Tiles<'r, '_> {
     /// Decodes tile `t` of row `r` into the row's rows.
     fn tile(&self, r: usize, t: u32) {
         let (cs, row) = (self.cs, &self.rows[r]);
-        let read = t2::read_tile_lazy(cs, self.data, t, self.reduce, &|tile| {
-            wanted(cs, tile, self.reduce, row.band)
-        });
+        let threads = rayon::current_num_threads();
+        let is_among_last = self.unstarted.fetch_sub(1, SeqCst) <= threads;
+        let tile_threads = if is_among_last { threads } else { 1 };
+        let read = t2::read_tile_lazy(
+            cs,
+            self.data,
+            t,
+            self.reduce,
+            &|tile| wanted(cs, tile, self.reduce, row.band),
+            self.plans.take(t),
+        );
         let mut tile = match read {
             Ok(tile) => tile,
             Err(e)
@@ -1107,7 +1158,7 @@ impl<'r> Tiles<'r, '_> {
                     &mut o,
                     &mut noop,
                     Vec::new(),
-                    1,
+                    tile_threads,
                     true,
                 )? {
                     return Ok(());
@@ -1159,7 +1210,7 @@ impl<'r> Tiles<'r, '_> {
                 &mut o,
                 &mut put,
                 Vec::new(),
-                1,
+                tile_threads,
                 // Decoded whole, a tile would need planes of 4-byte samples of its own.
                 !self.slim,
             )? {
@@ -2286,5 +2337,44 @@ mod tests {
                 last = step;
             }
         }
+    }
+
+    #[test]
+    fn a_region_fetch_reads_no_other_tile() {
+        let component = Component {
+            width: 1024,
+            height: 512,
+            precision: 8,
+            signed: false,
+            data: (0..1024 * 512u32)
+                .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as i32)
+                .collect(),
+        };
+        let image = Image {
+            components: vec![component],
+        };
+        let options = crate::encode::Options {
+            tile_size: Some((512, 512)),
+            tlm: true,
+            ..Default::default()
+        };
+        let bytes = crate::encode::encode(&image, &options).unwrap();
+        let path = std::env::temp_dir().join(format!("primejpeg-fetch-{}", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let file = source::Source::open(&path).unwrap();
+        let mut cs = Codestream::parse_main_header(&file, false).unwrap();
+        cs.walk_through(&file, &[1]).unwrap();
+        let area = geom::tile_owned(&cs.siz, 1);
+        let fetch = fetch_region(&cs, &file, 0, &[area], &[(0, 1)])
+            .unwrap()
+            .unwrap()
+            .file;
+        let (header, tile) = (cs.main_header_end, cs.tile_parts[0].data.clone());
+        assert_eq!(fetch.bytes()[..header], bytes[..header]);
+        assert_eq!(fetch.bytes()[tile.clone()], bytes[tile.clone()]);
+        let first_tile = &fetch.bytes()[header..cs.tile_parts[0].offset];
+        assert!(!first_tile.is_empty() && first_tile.iter().all(|&b| b == 0));
+        drop(file);
+        std::fs::remove_file(&path).unwrap();
     }
 }

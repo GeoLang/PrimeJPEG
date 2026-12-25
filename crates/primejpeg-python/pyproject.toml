@@ -8,7 +8,7 @@ version = "0.1.5"
 description = "The fastest open-source JPEG 2000 codec, with HTJ2K decoding"
 readme = "README.md"
 keywords = ["jpeg2000", "htj2k", "j2k", "jp2", "codec"]
-license = "Apache-2.0"
+license = "AGPL-3.0-only AND Apache-2.0"
 authors = [{ name = "Abdullah Alam", email = "alam@bentopdf.com" }]
 requires-python = ">=3.11"
 

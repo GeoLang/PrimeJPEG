@@ -14,9 +14,8 @@ can send; if the file is private, a description of how it was made helps too.
 
 ## Licensing of contributions
 
-Unless you say otherwise, a contribution you submit is licensed under Apache 2.0, as PrimeJPEG
-is, without further terms. That license lets anyone, the maintainers' commercial edition
-included, build on it as long as the license notices are kept.
+Unless you say otherwise, a contribution you submit is licensed under AGPL version 3 only,
+without further terms.
 
 ## Security
 

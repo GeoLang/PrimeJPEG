@@ -1,6 +1,6 @@
 # PrimeJPEG for WebAssembly
 
-The fastest open-source JPEG 2000 codec, with HTJ2K decoding, built for the browser. Written in Rust, released under Apache 2.0.
+The fastest open-source JPEG 2000 codec, with HTJ2K decoding, built for the browser. Written in Rust, released under AGPL 3.0, with parts under Apache 2.0.
 
 ```sh
 npm install primejpeg-wasm

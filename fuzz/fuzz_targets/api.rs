@@ -7,7 +7,7 @@ fuzz_target!(|data: &[u8]| {
     let [reduce, layers, x, y, w, h, out, file @ ..] = data else {
         return;
     };
-    let Ok(doc) = Document::parse(file) else {
+    let Ok(mut doc) = Document::parse_main_header(file) else {
         return;
     };
     let info = doc.info();
@@ -24,6 +24,9 @@ fuzz_target!(|data: &[u8]| {
             height: *h as u32 * 4,
         }),
     };
+    if doc.walk_view(file, &view).is_err() {
+        return;
+    }
     let output = Output {
         components: (out & 2 != 0).then(|| vec![(out >> 4) as usize % 4]),
         bits: if out & 4 != 0 { 16 } else { 8 },
