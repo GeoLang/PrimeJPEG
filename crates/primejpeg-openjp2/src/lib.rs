@@ -58,10 +58,14 @@ pub(crate) fn alloc_uninit<T>(n: usize) -> *mut T {
     // SAFETY: the C allocator, whose result may be null.
     let p = unsafe { malloc(bytes) };
     #[cfg(target_os = "linux")]
-    if !p.is_null() && bytes >= (2 << 20) {
+    const HUGE_PAGE: usize = 2 << 20;
+    #[cfg(target_os = "linux")]
+    if !p.is_null() && bytes >= HUGE_PAGE {
         const MADV_HUGEPAGE: c_int = 14;
-        // SAFETY: `p` was just allocated with `bytes` bytes via `malloc`.
-        unsafe { madvise(p, bytes, MADV_HUGEPAGE) };
+        // `madvise` fails on an address inside a page, and `malloc` returns one for large buffers.
+        let skipped = p.align_offset(HUGE_PAGE);
+        // SAFETY: `p` has `bytes` bytes from `malloc`, and `skipped` is below `HUGE_PAGE`.
+        unsafe { madvise(p.byte_add(skipped), bytes - skipped, MADV_HUGEPAGE) };
     }
     p.cast()
 }
@@ -376,4 +380,36 @@ pub unsafe extern "C" fn opj_set_MCT(
     p.irreversible = 1;
     p.rsiz |= 0x8100;
     1
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_uninitialized_buffers_request_huge_pages() {
+        if !std::path::Path::new("/sys/kernel/mm/transparent_hugepage").exists() {
+            return;
+        }
+        let bytes = 8 << 20;
+        let buffer: *mut u8 = alloc_uninit(bytes);
+        assert!(!buffer.is_null());
+        let middle = buffer as usize + bytes / 2;
+        let maps = std::fs::read_to_string("/proc/self/smaps").unwrap();
+        // SAFETY: `buffer` came from `alloc_uninit` and is not used again.
+        unsafe { release(buffer) };
+        let mut inside = false;
+        let flags = maps.lines().find_map(|line| {
+            let range = line.split(' ').next()?.split_once('-');
+            if let Some((start, end)) = range
+                && let Ok(start) = usize::from_str_radix(start, 16)
+                && let Ok(end) = usize::from_str_radix(end, 16)
+            {
+                inside = (start..end).contains(&middle);
+            }
+            line.strip_prefix("VmFlags:").filter(|_| inside)
+        });
+        let flags = flags.expect("the buffer is in a mapping");
+        assert!(flags.split_whitespace().any(|flag| flag == "hg"), "{flags}");
+    }
 }

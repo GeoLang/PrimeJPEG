@@ -13,6 +13,8 @@
 - `set_memory_limit` also covers the headers a Compositing Layer Extensions box repeats,
   codestreams joined from fragments, and channels rendered through a component mapping or from
   several codestreams.
+- `libopenjp2` requests huge pages at an aligned address for its decoded components. The request
+  failed before, so Linux mapped them 4 KB at a time.
 
 ## 0.1.5
 
