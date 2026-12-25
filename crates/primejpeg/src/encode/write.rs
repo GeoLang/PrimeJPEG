@@ -612,7 +612,7 @@ impl Plan {
                         let n =
                             packet_order(tile.rect, &comps, &[(p, rs, re, cs, ce, le)], usize::MAX)
                                 .into_iter()
-                                .filter(|id| seen.insert((id.layer, id.r, id.c, id.p)))
+                                .filter(|id| seen.insert(*id))
                                 .count();
                         Some(n)
                     },
@@ -629,9 +629,9 @@ impl Plan {
                 None => (0, 0),
                 Some(TilePartSplit::Resolution) => (entry, id.r as usize),
                 Some(TilePartSplit::Layer) => (entry, id.layer as usize),
-                Some(TilePartSplit::Component) => (entry, id.c),
+                Some(TilePartSplit::Component) => (entry, id.c as usize),
             };
-            let at = at[id.c][id.r as usize][id.p as usize];
+            let at = at[id.c as usize][id.r as usize][id.p as usize];
             let (head, body) = made[at][id.layer as usize]
                 .take()
                 .expect("a packet is written once");
@@ -653,7 +653,7 @@ impl Plan {
                 None => None,
                 Some(TilePartSplit::Resolution) => Some(id.r as usize),
                 Some(TilePartSplit::Layer) => Some(id.layer as usize),
-                Some(TilePartSplit::Component) => Some(id.c),
+                Some(TilePartSplit::Component) => Some(id.c as usize),
             };
             part.cuts.push(group.is_some() && group != g);
             group = g;

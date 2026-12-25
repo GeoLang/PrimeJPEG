@@ -397,12 +397,12 @@ fn sort_key(fields: [u32; 4]) -> u128 {
     fields.iter().fold(0, |key, &f| key << 32 | f as u128)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct PacketId {
-    pub(crate) layer: u16,
-    pub(crate) r: u32,
-    pub(crate) c: usize,
     pub(crate) p: u32,
+    pub(crate) layer: u16,
+    pub(crate) c: u16,
+    pub(crate) r: u8,
 }
 
 pub(crate) struct OrderComponent<'a> {
@@ -426,82 +426,132 @@ fn order(tile: &Tile, entries: &[OrderEntry], limit: usize) -> Vec<PacketId> {
     packet_order(tile.rect, &comps, entries, limit)
 }
 
+fn resolution_packets<'a>(
+    comps: &'a [OrderComponent],
+    components: Range<usize>,
+    r: u32,
+) -> impl Iterator<Item = PacketId> + Clone + 'a {
+    let comps = comps.iter().enumerate();
+    comps
+        .take(components.end)
+        .skip(components.start)
+        .flat_map(move |(c, tc)| {
+            let res = tc.resolutions.iter().find(|res| res.r == r);
+            (0..res.map_or(0, Resolution::precinct_count)).map(move |p| PacketId {
+                p,
+                layer: 0,
+                c: c as u16,
+                r: r as u8,
+            })
+        })
+}
+
+struct PacketList {
+    packets: Vec<PacketId>,
+    seen: Option<HashSet<PacketId>>,
+    limit: usize,
+}
+
+impl PacketList {
+    fn push_layers(&mut self, layers: u16, group: impl Iterator<Item = PacketId> + Clone) {
+        for layer in 0..layers {
+            for id in group.clone() {
+                if self.packets.len() >= self.limit {
+                    return;
+                }
+                let id = PacketId { layer, ..id };
+                if self.seen.as_mut().is_none_or(|seen| seen.insert(id)) {
+                    self.packets.push(id);
+                }
+            }
+        }
+    }
+}
+
+fn packets_by_position(
+    rect: Rect,
+    comps: &[OrderComponent],
+    resolutions: Range<u32>,
+    components: Range<usize>,
+    key: impl Fn(u32, u32, u32, u32) -> [u32; 4],
+) -> Vec<(u128, PacketId)> {
+    let mut cells = Vec::new();
+    let numbered = comps.iter().enumerate();
+    for (c, tc) in numbered.take(components.end).skip(components.start) {
+        let wanted = tc.resolutions.iter();
+        for res in wanted.filter(|res| resolutions.contains(&res.r)) {
+            for p in 0..res.precinct_count() {
+                let (m, n) = res.precinct_cell(p);
+                let ux = (m << res.ppx) + res.ax as i64;
+                let uy = (n << res.ppy) + res.ay as i64;
+                let x = if ux < res.rect.x0 as i64 {
+                    rect.x0 as u64
+                } else {
+                    ((m.max(0) as u64) << (res.ppx + res.hshift).min(63))
+                        .saturating_mul(tc.dx as u64)
+                        .saturating_add(res.ax as u64)
+                };
+                let y = if uy < res.rect.y0 as i64 {
+                    rect.y0 as u64
+                } else {
+                    ((n.max(0) as u64) << (res.ppy + res.vshift).min(63))
+                        .saturating_mul(tc.dy as u64)
+                        .saturating_add(res.ay as u64)
+                };
+                let on_grid = |v: u64| v.min(u32::MAX as u64) as u32;
+                let id = PacketId {
+                    p,
+                    layer: 0,
+                    c: c as u16,
+                    r: res.r as u8,
+                };
+                cells.push((sort_key(key(res.r, on_grid(y), on_grid(x), c as u32)), id));
+            }
+        }
+    }
+    cells.sort_by_key(|(k, _)| *k);
+    cells
+}
+
 pub(crate) fn packet_order(
     rect: Rect,
     comps: &[OrderComponent],
     entries: &[OrderEntry],
     limit: usize,
 ) -> Vec<PacketId> {
-    let mut seen: HashSet<(u16, u32, usize, u32)> = HashSet::new();
-    let mut out = Vec::new();
+    let mut list = PacketList {
+        packets: Vec::new(),
+        seen: (entries.len() > 1).then(HashSet::new),
+        limit,
+    };
     for &(prog, rs, re, cs, ce, le) in entries {
-        let count = comps
-            .iter()
-            .take(ce)
-            .skip(cs)
-            .flat_map(|tc| tc.resolutions.iter());
-        let count: usize = count
-            .filter(|res| res.r >= rs && res.r < re)
-            .map(|res| res.precinct_count() as usize)
-            .sum();
-        let mut cells: Vec<(u128, PacketId)> = Vec::with_capacity(count.min(1 << 20));
-        for (c, tc) in comps.iter().enumerate().take(ce).skip(cs) {
-            for res in tc
-                .resolutions
-                .iter()
-                .filter(|res| res.r >= rs && res.r < re)
-            {
-                for p in 0..res.precinct_count() {
-                    let (m, n) = res.precinct_cell(p);
-                    let ux = (m << res.ppx) + res.ax as i64;
-                    let uy = (n << res.ppy) + res.ay as i64;
-                    let x = if ux < res.rect.x0 as i64 {
-                        rect.x0 as u64
-                    } else {
-                        ((m.max(0) as u64) << (res.ppx + res.hshift).min(63))
-                            .saturating_mul(tc.dx as u64)
-                            .saturating_add(res.ax as u64)
-                    };
-                    let y = if uy < res.rect.y0 as i64 {
-                        rect.y0 as u64
-                    } else {
-                        ((n.max(0) as u64) << (res.ppy + res.vshift).min(63))
-                            .saturating_mul(tc.dy as u64)
-                            .saturating_add(res.ay as u64)
-                    };
-                    let on_grid = |v: u64| v.min(u32::MAX as u64) as u32;
-                    let (x, y, r, component) = (on_grid(x), on_grid(y), res.r, c as u32);
-                    let key = sort_key(match prog {
-                        Progression::Lrcp | Progression::Rlcp => [r, component, p, 0],
-                        Progression::Rpcl => [r, y, x, component],
-                        Progression::Pcrl => [y, x, component, r],
-                        Progression::Cprl => [component, y, x, r],
-                    });
-                    let layer = 0;
-                    cells.push((key, PacketId { layer, r, c, p }));
-                }
+        let cells = match prog {
+            Progression::Lrcp => {
+                let every = (rs..re).flat_map(|r| resolution_packets(comps, cs..ce, r));
+                list.push_layers(le, every);
+                continue;
             }
-        }
-        cells.sort_by_key(|(k, _)| *k);
-        let share_layers = |a: &(u128, PacketId), b: &(u128, PacketId)| match prog {
-            Progression::Lrcp => true,
-            Progression::Rlcp => a.1.r == b.1.r,
-            Progression::Rpcl | Progression::Pcrl | Progression::Cprl => a.0 == b.0,
+            Progression::Rlcp => {
+                for r in rs..re {
+                    list.push_layers(le, resolution_packets(comps, cs..ce, r));
+                }
+                continue;
+            }
+            Progression::Rpcl => {
+                packets_by_position(rect, comps, rs..re, cs..ce, |r, y, x, c| [r, y, x, c])
+            }
+            Progression::Pcrl => {
+                packets_by_position(rect, comps, rs..re, cs..ce, |r, y, x, c| [y, x, c, r])
+            }
+            Progression::Cprl => {
+                packets_by_position(rect, comps, rs..re, cs..ce, |r, y, x, c| [c, y, x, r])
+            }
         };
-        for group in cells.chunk_by(share_layers) {
-            for layer in 0..le {
-                for &(_, id) in group {
-                    if entries.len() == 1 || seen.insert((layer, id.r, id.c, id.p)) {
-                        out.push(PacketId { layer, ..id });
-                    }
-                    if out.len() >= limit {
-                        return out;
-                    }
-                }
-            }
+        for same_position in cells.chunk_by(|a, b| a.0 == b.0) {
+            list.push_layers(le, same_position.iter().map(|&(_, id)| id));
         }
     }
-    out
+    list.packets
 }
 
 pub fn read_tile(cs: &Codestream, data: &[u8], tile_index: u32) -> Result<Tile> {
@@ -701,7 +751,7 @@ pub(crate) fn wanted_spans(
             spans.extend(file_spans(&whole, pos..total));
             break;
         };
-        let want = wanted[id.c]
+        let want = wanted[id.c as usize]
             .get(id.r as usize)
             .and_then(|r| r.get(id.p as usize));
         if want != Some(&false) {
@@ -1024,7 +1074,7 @@ fn read_tile_spans(
             };
             let mut at = pos - base;
             if let Some((lens, need)) = &skip {
-                let wanted = need[id.c]
+                let wanted = need[id.c as usize]
                     .get(id.r as usize)
                     .and_then(|r| r.get(id.p as usize));
                 if let (Some(&len), Some(false)) = (lens.get(k), wanted) {
@@ -1037,7 +1087,7 @@ fn read_tile_spans(
                 }
             }
             let unwanted = wanted.as_ref().is_some_and(|w| {
-                w[id.c]
+                w[id.c as usize]
                     .get(id.r as usize)
                     .and_then(|r| r.get(id.p as usize))
                     == Some(&false)
@@ -1087,7 +1137,7 @@ fn read_tile_spans(
             }
             if unwanted
                 && id.layer + 1 >= layers
-                && let Some(p) = tile.components[id.c]
+                && let Some(p) = tile.components[id.c as usize]
                     .precincts
                     .get_mut(id.r as usize)
                     .and_then(|r| r.get_mut(id.p as usize))
@@ -1098,8 +1148,8 @@ fn read_tile_spans(
                 spans.push((
                     PacketSpan {
                         layer: id.layer,
-                        resolution: id.r,
-                        component: id.c,
+                        resolution: id.r as u32,
+                        component: id.c as usize,
                         precinct: id.p,
                         end: pos,
                     },
@@ -1159,10 +1209,10 @@ fn by_precinct(
     let mut at = 0usize;
     for (id, &len) in packets.iter().zip(lens) {
         let (r, p) = (id.r as usize, id.p as usize);
-        match need[id.c].get(r).and_then(|v| v.get(p)) {
+        match need[id.c as usize].get(r).and_then(|v| v.get(p)) {
             Some(false) => {}
             Some(true) => groups
-                .entry((id.c, r, p))
+                .entry((id.c as usize, r, p))
                 .or_default()
                 .push((id.layer, at, len)),
             None => return None,
@@ -1304,7 +1354,7 @@ fn read_header(
         resolutions,
         precincts,
         ..
-    } = &mut tile.components[id.c];
+    } = &mut tile.components[id.c as usize];
     let style = (coding.block_style, coding.bypass_start());
     let prec = precincts
         .get_mut(id.r as usize)
@@ -1389,7 +1439,7 @@ fn build_ahead(
         .collect();
     let mut chunk = Vec::new();
     'packets: for (k, id) in packets.iter().enumerate() {
-        let (c, r, p) = (id.c, id.r as usize, id.p as usize);
+        let (c, r, p) = (id.c as usize, id.r as usize, id.p as usize);
         let Some(s) = seen
             .get_mut(c)
             .and_then(|v| v.get_mut(r))
@@ -1623,7 +1673,7 @@ fn read_body(
     src: Option<&[Range<usize>]>,
     (pos, skip): (usize, bool),
 ) -> Result<usize> {
-    match tile.components[id.c]
+    match tile.components[id.c as usize]
         .precincts
         .get_mut(id.r as usize)
         .and_then(|v| v.get_mut(id.p as usize))
@@ -1708,6 +1758,52 @@ mod tests {
         let one = crate::with_threads(crate::Threads::Serial, || doc.decode(&file).unwrap());
         let four = crate::with_threads(crate::Threads::Count(4), || doc.decode(&file).unwrap());
         assert!(one == four);
+    }
+
+    #[test]
+    fn packets_by_layer_and_by_resolution_come_in_the_standard_order() {
+        let plane = |width: u32, height: u32| crate::decode::Component {
+            width,
+            height,
+            precision: 8,
+            signed: false,
+            data: (0..width * height).map(|i| (i * 7 % 251) as i32).collect(),
+        };
+        let image = crate::decode::Image {
+            components: vec![plane(200, 150), plane(100, 75), plane(100, 75)],
+        };
+        for progression in [Progression::Lrcp, Progression::Rlcp] {
+            let opts = Options {
+                progression,
+                subsampling: vec![(1, 1), (2, 2), (2, 2)],
+                precincts: vec![(5, 5)],
+                levels: 3,
+                layers: vec![encode::Layer::Fraction(0.3), encode::Layer::All],
+                ..Options::default()
+            };
+            let file = encode::encode(&image, &opts).unwrap();
+            let cs = Codestream::parse(&file).unwrap();
+            let tile = read_tile(&cs, &file, 0).unwrap();
+            let mut want = Vec::new();
+            for (c, tc) in tile.components.iter().enumerate() {
+                for res in &tc.resolutions {
+                    for p in 0..res.precinct_count() {
+                        want.extend((0..2).map(|layer| (layer, res.r, c, p)));
+                    }
+                }
+            }
+            want.sort_by_key(|&(layer, r, c, p)| match progression {
+                Progression::Lrcp => (layer as u32, r, c, p),
+                _ => (r, layer as u32, c, p),
+            });
+            let spans = packet_spans(&cs, &file, 0).unwrap();
+            let got: Vec<_> = spans
+                .iter()
+                .map(|s| (s.layer, s.resolution, s.component, s.precinct))
+                .collect();
+            assert!(want.len() > 100);
+            assert_eq!(got, want, "{progression:?}");
+        }
     }
 
     #[test]
