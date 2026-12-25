@@ -51,14 +51,15 @@ pub(crate) fn alloc<T>(n: usize) -> *mut T {
     unsafe { calloc(n.max(1), size_of::<T>()).cast() }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) const HUGE_PAGE: usize = 2 << 20;
+
 /// Allocates `n` uninitialized `T` elements via `malloc` so decoding writes the full buffer
 /// directly without an upfront zero-fill pass; requests transparent huge pages on Linux.
 pub(crate) fn alloc_uninit<T>(n: usize) -> *mut T {
     let bytes = n.max(1).saturating_mul(size_of::<T>());
     // SAFETY: the C allocator, whose result may be null.
     let p = unsafe { malloc(bytes) };
-    #[cfg(target_os = "linux")]
-    const HUGE_PAGE: usize = 2 << 20;
     #[cfg(target_os = "linux")]
     if !p.is_null() && bytes >= HUGE_PAGE {
         const MADV_HUGEPAGE: c_int = 14;

@@ -392,6 +392,7 @@ name = "primejpeg-openjp2"
 version = "0.1.5"
 dependencies = [
  "primejpeg",
+ "rayon",
 ]
 
 [[package]]

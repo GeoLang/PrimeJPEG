@@ -15,6 +15,8 @@
   several codestreams.
 - `libopenjp2` requests huge pages at an aligned address for its decoded components. The request
   failed before, so Linux mapped them 4 KB at a time.
+- `libopenjp2` writes to each huge page of its decoded components from one thread before decoding,
+  so Linux clears it once. Threads that wrote to a new page together each cleared a copy.
 
 ## 0.1.5
 

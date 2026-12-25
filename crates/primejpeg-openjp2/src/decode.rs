@@ -10,7 +10,11 @@ use primejpeg::api::{Region, View};
 use primejpeg::io::Source;
 use primejpeg::jp2::{ChannelKind, Colour, Mapping};
 use primejpeg::{Document, Threads, with_threads};
+#[cfg(target_os = "linux")]
+use rayon::prelude::*;
 
+#[cfg(target_os = "linux")]
+use crate::HUGE_PAGE;
 use crate::stream::{HeaderPrefix, TileSpan, stream};
 use crate::types::*;
 use crate::{alloc, alloc_uninit, c_bytes, codec, free_comps, guard, release};
@@ -1225,6 +1229,18 @@ fn decode_to_image(
         })
         .collect();
     if let Err(e) = with_threads(threads, || {
+        #[cfg(target_os = "linux")]
+        if rayon::current_num_threads() > 1 {
+            for plane in &mut slices {
+                let first_page = plane.as_ptr().align_offset(HUGE_PAGE);
+                if let Some(pages) = plane.get_mut(first_page..) {
+                    // linux clears a new huge page once for every thread that writes to it at the same time.
+                    pages
+                        .par_chunks_mut(HUGE_PAGE / size_of::<i32>())
+                        .for_each(|page| page[0] = 0);
+                }
+            }
+        }
         decode_doc.decode_view_planes(decode_bytes, view, &mut slices)
     }) {
         free_image_data(im);
