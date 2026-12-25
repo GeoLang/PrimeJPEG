@@ -710,7 +710,7 @@ fn meta(o: Order, list: &[Entry]) -> Metadata {
     let rational = |tag: u16| -> Option<f64> {
         let e = list.iter().find(|e| e.tag == tag && e.kind == 5)?;
         let (n, d) = (o.get(e.bytes, 0, 4).ok()?, o.get(e.bytes, 4, 4).ok()?);
-        (n > 0 && d > 0).then(|| n as f64 / d as f64)
+        (n > 0 && d > 0).then_some(n as f64 / d as f64)
     };
     let unit = list
         .iter()

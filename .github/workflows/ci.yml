@@ -19,9 +19,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - run: rustup toolchain install --no-self-update
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -48,7 +46,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup toolchain install --no-self-update
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -75,10 +73,8 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-          components: clippy
+      - run: rustup toolchain install --no-self-update
+      - run: rustup target add wasm32-unknown-unknown
       - run: cargo clippy -p primejpeg-wasm --target wasm32-unknown-unknown -- -D warnings
       # The build with threads needs a nightly toolchain, to rebuild the standard library for
       # shared memory; this is one it is known to build with.
@@ -87,7 +83,6 @@ jobs:
           toolchain: nightly-2026-11-14
           targets: wasm32-unknown-unknown
           components: rust-src
-      - run: rustup default stable
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack
@@ -101,7 +96,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup toolchain install --no-self-update
       - run: cargo doc --no-deps --workspace
         env:
           RUSTDOCFLAGS: -D warnings
@@ -122,6 +117,7 @@ jobs:
         target: [parse, decode, render, api, io, roundtrip, capi, openjp2]
     runs-on: ubuntu-26.04
     env:
+      RUSTUP_TOOLCHAIN: nightly
       SECONDS_PER_TARGET: 60
     steps:
       - uses: actions/checkout@v7
@@ -161,7 +157,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup toolchain install --no-self-update
       - name: Install as OpenJPEG and build against it with pkg-config and CMake
         shell: bash
         run: |
@@ -177,6 +173,8 @@ jobs:
 
   msrv:
     runs-on: ubuntu-26.04
+    env:
+      RUSTUP_TOOLCHAIN: "1.89"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.89
