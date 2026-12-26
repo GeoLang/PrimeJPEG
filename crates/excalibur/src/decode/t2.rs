@@ -976,13 +976,21 @@ fn read_tile_spans(
     let layers = cod.layers.min(available.min(u16::MAX as usize) as u16);
     // A decode that needs every packet is told so by no list at all.
     let lazy = need.is_some();
-    let (packets, wanted, planned_lengths) = match planned {
+    let (mut packets, wanted, planned_lengths) = match planned {
         Some((wanted, lengths, packets)) => (packets, Some(wanted), Some(lengths)),
         None => {
             let packets = tile_packets(cs, &tile, &parts, layers, data.len());
             (packets, need.and_then(|need| need(&tile)), None)
         }
     };
+    if let Some(wanted) = &wanted {
+        let is_needed = |id: &PacketId| {
+            let precincts = wanted[id.c as usize].get(id.r as usize);
+            precincts.and_then(|r| r.get(id.p as usize)) != Some(&false)
+        };
+        let last_needed = packets.iter().rposition(is_needed);
+        packets.truncate(last_needed.map_or(0, |last| last + 1));
+    }
     let mut skip = match &wanted {
         _ if headers.is_some() => None,
         Some(w) => planned_lengths
@@ -1758,6 +1766,34 @@ mod tests {
         let one = crate::with_threads(crate::Threads::Serial, || doc.decode(&file).unwrap());
         let four = crate::with_threads(crate::Threads::Count(4), || doc.decode(&file).unwrap());
         assert!(one == four);
+    }
+
+    #[test]
+    fn a_tile_without_packet_lengths_is_read_up_to_the_last_needed_packet() {
+        let image = crate::decode::Image {
+            components: vec![crate::decode::Component {
+                width: 256,
+                height: 256,
+                precision: 8,
+                signed: false,
+                data: (0..256 * 256).map(|i| i * 7 % 251).collect(),
+            }],
+        };
+        let file = encode::encode(&image, &Options::default()).unwrap();
+        let cs = crate::Document::parse(&file).unwrap().codestream;
+        let mut spans = Vec::new();
+        read_tile_spans(&cs, &file, 0, Some(&mut spans), None, false, None).unwrap();
+        let needed_end = spans.iter().rfind(|(span, _)| span.resolution <= 1);
+        let needed_end = needed_end.unwrap().0.end;
+        let need = |tile: &Tile| {
+            let component = &tile.components[0];
+            let rows = component.resolutions.iter().enumerate();
+            let wanted = rows.map(|(r, res)| vec![r <= 1; res.precinct_count() as usize]);
+            Some(vec![wanted.collect()])
+        };
+        let tile = read_tile_lazy(&cs, &file, 0, 0, &need, None).unwrap();
+        assert_eq!(tile.bytes_used, needed_end);
+        assert!(tile.bytes_used < tile.bytes_total);
     }
 
     #[test]
