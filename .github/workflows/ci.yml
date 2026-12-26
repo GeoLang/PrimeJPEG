@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [geolang]
+    branches: [master]
   pull_request:
 
 permissions:
@@ -93,7 +93,7 @@ jobs:
           fuzz/seed.sh
       - run: cargo fuzz run -O --target x86_64-unknown-linux-gnu ${{ matrix.target }} -- -max_total_time=$SECONDS_PER_TARGET -rss_limit_mb=2048 -timeout=10
         working-directory: fuzz
-      - if: github.ref == 'refs/heads/geolang'
+      - if: github.ref == 'refs/heads/master'
         uses: actions/cache/save@v6
         with:
           path: fuzz/corpus/${{ matrix.target }}
