@@ -1,7 +1,7 @@
 #![no_main]
+use excalibur::Document;
+use excalibur::api::{Output, Region, View};
 use libfuzzer_sys::fuzz_target;
-use primejpeg::Document;
-use primejpeg::api::{Output, Region, View};
 
 fuzz_target!(|data: &[u8]| {
     let [reduce, layers, x, y, w, h, out, file @ ..] = data else {

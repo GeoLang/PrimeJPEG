@@ -1,0 +1,31 @@
+{
+  "name": "excalibur-wasm",
+  "type": "module",
+  "description": "The fastest open-source JPEG 2000 codec, with HTJ2K decoding, as WebAssembly",
+  "version": "0.0.0",
+  "license": "AGPL-3.0-only AND Apache-2.0",
+  "author": {
+    "name": "Abdullah Alam",
+    "email": "alam@bentopdf.com",
+    "url": "https://primejpeg.bentopdf.com"
+  },
+  "homepage": "https://github.com/GeoLang/excalibur",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/GeoLang/excalibur"
+  },
+  "keywords": ["jpeg2000", "jp2", "j2k", "htj2k", "wasm"],
+  "files": [
+    "excalibur_wasm.js",
+    "excalibur_wasm.d.ts",
+    "plain",
+    "threads",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "main": "excalibur_wasm.js",
+  "types": "excalibur_wasm.d.ts",
+  "sideEffects": [
+    "./threads/snippets/*"
+  ]
+}

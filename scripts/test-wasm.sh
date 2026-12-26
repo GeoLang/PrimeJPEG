@@ -8,7 +8,7 @@ cd "$ROOT"
 export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target/wasi}"
 export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-bin=$(cargo test --release --target wasm32-wasip1 -p primejpeg --lib --no-run --message-format=json |
+bin=$(cargo test --release --target wasm32-wasip1 -p excalibur --lib --no-run --message-format=json |
   node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const l of s.split("\n")){try{const m=JSON.parse(l);if(m.executable)console.log(m.executable)}catch{}}})' | tail -1)
 node --no-warnings --input-type=module -e '
 import { readFileSync, mkdtempSync } from "node:fs"

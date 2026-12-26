@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-primejpeg = { path = "../../crates/primejpeg" }
+excalibur = { path = "../../crates/excalibur" }
 
 [workspace]
 

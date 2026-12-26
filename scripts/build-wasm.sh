@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Builds the npm package into web/pkg: the plain build with stable Rust, the build with threads
-# with a nightly one (PRIMEJPEG_NIGHTLY names it), which shared memory needs a standard library
+# with a nightly one (EXCALIBUR_NIGHTLY names it), which shared memory needs a standard library
 # rebuilt for, and the entry that picks between the two.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CRATE="$ROOT/crates/primejpeg-wasm"
+CRATE="$ROOT/crates/excalibur-wasm"
 OUT="$ROOT/web/pkg"
 FEATURES="-C target-feature=+simd128"
 # The most a 32-bit module can address; a shared memory has to say its limit when it is made.
@@ -15,7 +15,7 @@ rm -rf "$OUT"
 RUSTFLAGS="${RUSTFLAGS:-} $FEATURES" \
   wasm-pack build "$CRATE" --release --target web --no-pack --out-dir "$OUT/plain"
 RUSTFLAGS="${RUSTFLAGS:-} $FEATURES,+atomics,+bulk-memory,+mutable-globals $SHARED $TLS" \
-  rustup run "${PRIMEJPEG_NIGHTLY:-nightly}" \
+  rustup run "${EXCALIBUR_NIGHTLY:-nightly}" \
   wasm-pack build "$CRATE" --release --target web --no-pack --out-dir "$OUT/threads" -- -Z build-std=panic_abort,std
 
 rm "$OUT"/*/.gitignore "$OUT"/*/*.d.ts

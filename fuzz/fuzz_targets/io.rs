@@ -1,9 +1,9 @@
 #![no_main]
+use excalibur::encode::Options;
+use excalibur::io::{self, yuv};
 use libfuzzer_sys::fuzz_target;
-use primejpeg::encode::Options;
-use primejpeg::io::{self, yuv};
 
-fn yuv(data: &[u8]) -> primejpeg::Result<io::Raster> {
+fn yuv(data: &[u8]) -> excalibur::Result<io::Raster> {
     let nl = data.iter().position(|&b| b == b'\n').unwrap_or(data.len());
     let head = String::from_utf8_lossy(&data[..nl]);
     let mut f = head.split(' ');
@@ -15,7 +15,7 @@ fn yuv(data: &[u8]) -> primejpeg::Result<io::Raster> {
     )
 }
 
-fn raw(data: &[u8]) -> primejpeg::Result<io::Raster> {
+fn raw(data: &[u8]) -> excalibur::Result<io::Raster> {
     let nl = data.iter().position(|&b| b == b'\n').unwrap_or(data.len());
     let layout = io::raw::Layout::parse(&String::from_utf8_lossy(&data[..nl]))?;
     io::raw::read(&data[nl.min(data.len())..], &layout)

@@ -4,8 +4,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 C="$ROOT/fuzz/corpus"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
-cargo build --release -q -p primejpeg-cli --manifest-path "$ROOT/Cargo.toml"
-P="$ROOT/target/release/primejpeg"
+cargo build --release -q -p excalibur-cli --manifest-path "$ROOT/Cargo.toml"
+P="$ROOT/target/release/excalibur"
 targets="parse decode render api io roundtrip"
 for t in $targets; do mkdir -p "$C/$t"; done
 

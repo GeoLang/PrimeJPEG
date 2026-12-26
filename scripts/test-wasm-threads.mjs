@@ -31,7 +31,7 @@ const run = `
 const hash = (a) => { let h = 2166136261; for (const v of a) h = Math.imul(h ^ v, 16777619); return h >>> 0; };
 export async function run() {
   try {
-    const m = await import('./primejpeg_wasm.js');
+    const m = await import('./excalibur_wasm.js');
     await m.default();
     // A picture large enough for the pool to share out, and exact through a lossless save.
     const side = 1024, rgb = new Uint8Array(side * side * 3);
@@ -49,7 +49,7 @@ export async function run() {
     return { threads, again, exact: before[0] === hash(rgb) && threw, before, after, cores: navigator.hardwareConcurrency };
   } catch (e) { return { error: String(e && e.stack || e) }; }
 }
-if (typeof WorkerGlobalScope !== 'undefined' && self.name !== 'primejpeg-pool') run().then((r) => postMessage(r));
+if (typeof WorkerGlobalScope !== 'undefined' && self.name !== 'excalibur-pool') run().then((r) => postMessage(r));
 `;
 
 const types = { '.js': 'text/javascript', '.html': 'text/html', '.wasm': 'application/wasm' };
@@ -78,7 +78,7 @@ const chrome = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 
 const browser = process.argv[2] ?? chrome;
 const launch = (url) => {
   if (browser === 'none') return console.log(url);
-  const profile = mkdtempSync(join(tmpdir(), 'primejpeg-wasm-'));
+  const profile = mkdtempSync(join(tmpdir(), 'excalibur-wasm-'));
   const args = /firefox/i.test(browser) ? ['--headless', '--no-remote', '--profile', profile, url] : ['--headless=new', '--no-sandbox', `--user-data-dir=${profile}`, url];
   return spawn(browser, args, { stdio: 'ignore' });
 };

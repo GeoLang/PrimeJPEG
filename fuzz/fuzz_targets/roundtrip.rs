@@ -1,9 +1,9 @@
 #![no_main]
+use excalibur::Document;
+use excalibur::codestream::{BlockStyle, Progression};
+use excalibur::decode::{Component, Image};
+use excalibur::encode::{self, Options};
 use libfuzzer_sys::fuzz_target;
-use primejpeg::Document;
-use primejpeg::codestream::{BlockStyle, Progression};
-use primejpeg::decode::{Component, Image};
-use primejpeg::encode::{self, Options};
 
 const ORDERS: [Progression; 5] = [
     Progression::Lrcp,

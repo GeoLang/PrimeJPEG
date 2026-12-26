@@ -1,6 +1,6 @@
 #![no_main]
+use excalibur::Document;
 use libfuzzer_sys::fuzz_target;
-use primejpeg::Document;
 
 fuzz_target!(|data: &[u8]| {
     let Ok(doc) = Document::parse(data) else {

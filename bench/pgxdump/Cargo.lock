@@ -46,6 +46,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
+name = "excalibur"
+version = "0.1.5"
+dependencies = [
+ "libc",
+ "memmap2",
+ "miniz_oxide",
+ "moxcms",
+ "rayon",
+ "zune-core",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -92,20 +105,7 @@ dependencies = [
 name = "pgxdump"
 version = "0.1.0"
 dependencies = [
- "primejpeg",
-]
-
-[[package]]
-name = "primejpeg"
-version = "0.1.0"
-dependencies = [
- "libc",
- "memmap2",
- "miniz_oxide",
- "moxcms",
- "rayon",
- "zune-core",
- "zune-jpeg",
+ "excalibur",
 ]
 
 [[package]]

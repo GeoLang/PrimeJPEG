@@ -1,6 +1,6 @@
-use primejpeg::api::{Region, View};
-use primejpeg::io::pgx::Writer;
-use primejpeg::Document;
+use excalibur::Document;
+use excalibur::api::{Region, View};
+use excalibur::io::pgx::Writer;
 use std::fs::File;
 use std::io::BufWriter;
 use std::process::ExitCode;
@@ -29,7 +29,7 @@ fn run(
     precise: bool,
     view: View,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let data = primejpeg::io::Source::open(input)?;
+    let data = excalibur::io::Source::open(input)?;
     let mut doc = Document::parse_main_header(&data)?;
     doc.walk_view(&data, &view)?;
     doc.codestream.precise = precise;
@@ -72,7 +72,7 @@ fn run(
     let n = doc.codestream.siz.components.len();
     let heights = (0..n)
         .map(|c| doc.view_size(&view, Some(c)).map(|s| s.1))
-        .collect::<primejpeg::Result<Vec<u32>>>()?;
+        .collect::<excalibur::Result<Vec<u32>>>()?;
     let mut out: Vec<Writer<BufWriter<File>>> = Vec::new();
     doc.decode_view_stripes(&data, &view, &mut |s| {
         if out.is_empty() {

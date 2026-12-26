@@ -58,6 +58,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
+name = "excalibur"
+version = "0.1.5"
+dependencies = [
+ "libc",
+ "memmap2",
+ "miniz_oxide",
+ "moxcms",
+ "rayon",
+ "zune-core",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "excalibur-cli"
+version = "0.1.5"
+dependencies = [
+ "excalibur",
+]
+
+[[package]]
+name = "excalibur-wasm"
+version = "0.1.5"
+dependencies = [
+ "excalibur",
+ "js-sys",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -140,35 +169,6 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
-
-[[package]]
-name = "primejpeg"
-version = "0.1.5"
-dependencies = [
- "libc",
- "memmap2",
- "miniz_oxide",
- "moxcms",
- "rayon",
- "zune-core",
- "zune-jpeg",
-]
-
-[[package]]
-name = "primejpeg-cli"
-version = "0.1.5"
-dependencies = [
- "primejpeg",
-]
-
-[[package]]
-name = "primejpeg-wasm"
-version = "0.1.5"
-dependencies = [
- "js-sys",
- "primejpeg",
- "wasm-bindgen",
-]
 
 [[package]]
 name = "proc-macro2"

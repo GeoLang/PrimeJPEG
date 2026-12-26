@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install --no-self-update
       - run: rustup target add wasm32-unknown-unknown
-      - run: cargo clippy -p primejpeg-wasm --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy -p excalibur-wasm --target wasm32-unknown-unknown -- -D warnings
       # The build with threads needs a nightly toolchain, to rebuild the standard library for
       # shared memory; this is one it is known to build with.
       - uses: dtolnay/rust-toolchain@master
@@ -53,7 +53,7 @@ jobs:
           tool: wasm-pack
       - run: scripts/build-wasm.sh
         env:
-          PRIMEJPEG_NIGHTLY: nightly-2026-11-14
+          EXCALIBUR_NIGHTLY: nightly-2026-11-14
       - name: The package decodes the same in a browser with and without threads
         run: node scripts/test-wasm-threads.mjs
 

@@ -2,7 +2,7 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    if let Ok(doc) = primejpeg::Document::parse(data) {
+    if let Ok(doc) = excalibur::Document::parse(data) {
         let cs = &doc.codestream;
         let _ = cs.siz.tile_count();
         for c in 0..cs.siz.components.len() {
@@ -15,7 +15,7 @@ fuzz_target!(|data: &[u8]| {
             return;
         }
         for t in 0..cs.siz.tile_count().min(4) as u32 {
-            let _ = primejpeg::decode::t2::read_tile(cs, doc.codestream_bytes(data), t);
+            let _ = excalibur::decode::t2::read_tile(cs, doc.codestream_bytes(data), t);
         }
     }
 });
