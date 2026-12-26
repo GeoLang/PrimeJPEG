@@ -486,7 +486,7 @@ fn stream_with(
     let has_packet_lengths = needed
         .iter()
         .any(|&(_, t)| cs.parts(t).any(|p| !p.plt.is_empty()));
-    let fetches_bytes = reduce == 0 || has_packet_lengths || !cs.plm.is_empty();
+    let fetches_bytes = has_packet_lengths || !cs.plm.is_empty();
     let fetches_bytes = fetches_bytes && area != geom::image_rect(siz);
     // A lone thread gains nothing from reading the next row of tiles while this one is
     // decoded, and would hold the tables and the bytes of both.
