@@ -160,7 +160,7 @@ pub(crate) fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> std::io
 }
 
 #[cfg(not(target_family = "wasm"))]
-const RUN_GAP: usize = 64 << 10;
+const RUN_GAP: usize = 16 << 10;
 
 #[cfg(not(target_family = "wasm"))]
 const RUN_PIECE: usize = 1 << 20;
