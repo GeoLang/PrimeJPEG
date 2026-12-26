@@ -416,6 +416,9 @@ pub(super) fn stream_planes(
 // with 8 threads, tiles that read for themselves slow a region of 64 tiles by 8% and speed up one of 1024 by 12%
 const FETCHING_TILES_PER_THREAD: usize = 16;
 
+// with 24 threads, 64 tiles take 450 ms when each thread decodes a whole tile and 312 ms when threads share tiles
+const WHOLE_TILES_PER_THREAD: usize = 4;
+
 fn stream_with(
     cs: &Codestream,
     data: &[u8],
@@ -530,7 +533,7 @@ fn stream_with(
     };
     // Tiles too small to share out are worth a thread each as soon as there are two of them;
     // larger ones only when there are enough to keep every thread in tiles.
-    let enough = count >= 2 * threads || count >= 2 && px <= SMALL;
+    let enough = count >= WHOLE_TILES_PER_THREAD * threads || count >= 2 && px <= SMALL;
     // Overlapping tiles share a column and a row, which only one of them writes: they are
     // decoded each over the part it owns.
     let overlap = siz.overlap.is_some();
