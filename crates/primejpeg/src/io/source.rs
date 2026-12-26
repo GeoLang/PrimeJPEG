@@ -187,6 +187,20 @@ impl Fetch {
         &self.buffer
     }
 
+    #[cfg_attr(any(not(unix), target_vendor = "apple"), allow(unused_variables))]
+    pub(crate) fn forget(&mut self, span: Range<usize>) {
+        #[cfg(all(unix, not(target_vendor = "apple")))]
+        // SAFETY: linux gives zeros for dropped anonymous pages, and `&mut self` means no slice
+        // of the buffer is in use.
+        let _ = unsafe {
+            self.buffer.unchecked_advise_range(
+                memmap2::UncheckedAdvice::DontNeed,
+                span.start,
+                span.len(),
+            )
+        };
+    }
+
     pub(crate) fn fill(&mut self, spans: Vec<Range<usize>>) -> std::io::Result<()> {
         use rayon::prelude::*;
         let len = self.buffer.len();
@@ -234,6 +248,10 @@ impl Fetch {
     }
 
     pub(crate) fn bytes(&self) -> &[u8] {
+        match *self {}
+    }
+
+    pub(crate) fn forget(&mut self, _span: Range<usize>) {
         match *self {}
     }
 
