@@ -165,7 +165,7 @@ fn fuzz_findings_stay_fixed() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let data = std::fs::read(&path).unwrap();
-        // Findings in formats of the Plus edition have no reader here.
+        // Some findings are in formats that have no reader here.
         let Some((_, read)) = readers.iter().find(|(p, _)| name.starts_with(p)) else {
             continue;
         };
