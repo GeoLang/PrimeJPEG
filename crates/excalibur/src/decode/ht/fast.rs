@@ -198,10 +198,11 @@ const WORDS: u8 = 2;
 #[repr(C, align(32))]
 struct Scratch {
     mask: [u64; QM + 8],
-    bits: [u64; QM + 8],
+    lengths: [u64; QM + 8],
+    half_bits: [[u32; 2]; QM + 8],
     top: [u64; QM + 8],
     sig: [u64; QM + 8],
-    field: [u64; QM + 8],
+    halves: [[u32; 2]; QM + 8],
     kind: [u8; QM / 8 + 1],
 }
 
@@ -238,10 +239,11 @@ impl State {
             slots: Default::default(),
             scratch: Box::new(Scratch {
                 mask: [0; QM + 8],
-                bits: [0; QM + 8],
+                lengths: [0; QM + 8],
+                half_bits: [[0; 2]; QM + 8],
                 top: [0; QM + 8],
                 sig: [0; QM + 8],
-                field: [0; QM + 8],
+                halves: [[0; 2]; QM + 8],
                 kind: [0; QM / 8 + 1],
             }),
         }
@@ -274,18 +276,21 @@ pub(super) fn available() -> bool {
             && is_x86_feature_detected!("bmi2")
             && is_x86_feature_detected!("lzcnt")
             && is_x86_feature_detected!("popcnt")
-            && !slow_deposit()
     })
 }
 
 #[cfg(target_arch = "x86_64")]
+#[inline]
 fn slow_deposit() -> bool {
-    // SAFETY: every x86-64 processor has `cpuid`; newer compilers count the call as safe.
-    #[allow(unused_unsafe)]
-    let (vendor, id) = unsafe { (__cpuid(0), __cpuid(1)) };
-    let amd = (vendor.ebx, vendor.edx, vendor.ecx) == (0x6874_7541, 0x6974_6E65, 0x444D_4163);
-    let family = (id.eax >> 8 & 15) + (id.eax >> 20 & 255);
-    amd && family < 0x19
+    static SLOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SLOW.get_or_init(|| {
+        // SAFETY: every x86-64 processor has `cpuid`; newer compilers count the call as safe.
+        #[allow(unused_unsafe)]
+        let (vendor, id) = unsafe { (__cpuid(0), __cpuid(1)) };
+        let amd = (vendor.ebx, vendor.edx, vendor.ecx) == (0x6874_7541, 0x6974_6E65, 0x444D_4163);
+        let family = (id.eax >> 8 & 15) + (id.eax >> 20 & 255);
+        amd && family < 0x19
+    })
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -326,8 +331,11 @@ const ROW: u64 = 0x1111_1111_1111_1111;
 #[inline]
 #[target_feature(enable = "bmi2")]
 fn group(open: u16, ext: u16, stream: u64) -> (u16, u16, u32, u16) {
+    if slow_deposit() {
+        return deal::group(open, ext, stream);
+    }
     let mut members = open & ext;
-    let mut on = dep::<16>(stream, members as u64) as u16;
+    let mut on = _pdep_u64(stream, members as u64) as u16;
     loop {
         let right = on << 4;
         let spread = (on << 1 & 0xEEEE) | right | (right << 1 & 0xEEE0) | (right >> 1 & 0x7770);
@@ -336,10 +344,10 @@ fn group(open: u16, ext: u16, stream: u64) -> (u16, u16, u32, u16) {
             break;
         }
         members = wider;
-        on = dep::<16>(stream, members as u64) as u16;
+        on = _pdep_u64(stream, members as u64) as u16;
     }
     let used = members.count_ones();
-    let signs = dep::<16>(stream >> used, on as u64) as u16;
+    let signs = _pdep_u64(stream >> used, on as u64) as u16;
     let last = on >> 12;
     (
         on,
@@ -353,19 +361,32 @@ fn group(open: u16, ext: u16, stream: u64) -> (u16, u16, u32, u16) {
 #[inline]
 #[target_feature(enable = "bmi2")]
 fn dep<const BITS: u32>(src: u64, mask: u64) -> u64 {
+    if slow_deposit() {
+        return deal::dep::<BITS>(src, mask);
+    }
     _pdep_u64(src, mask)
 }
 
 #[cfg(target_arch = "x86_64")]
 #[inline]
-#[target_feature(enable = "avx2,bmi2")]
+fn every_fourth_bit(bits: u64) -> u16 {
+    let ones = bits & ROW;
+    let twos = (ones | ones >> 3) & 0x0303_0303_0303_0303;
+    let fours = (twos | twos >> 6) & 0x000F_000F_000F_000F;
+    let eights = (fours | fours >> 12) & 0x0000_00FF_0000_00FF;
+    (eights | eights >> 24) as u16
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2")]
 fn bump<const N: usize>(v: &mut [u16; 16], r: usize, m: [u64; N], add: [u16; N]) {
     let lane = _mm256_setr_epi16(
         1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, -32768,
     );
     let mut d = _mm256_setzero_si256();
     for (m, add) in m.into_iter().zip(add) {
-        let m = _mm256_set1_epi16(_pext_u64(m, ROW << r) as i16);
+        let m = _mm256_set1_epi16(every_fourth_bit(m >> r) as i16);
         let on = _mm256_cmpeq_epi16(_mm256_and_si256(m, lane), lane);
         d = _mm256_add_epi16(d, _mm256_and_si256(on, _mm256_set1_epi16(add as i16)));
     }
@@ -473,6 +494,31 @@ fn splat(v: [i8; 16]) -> __m256i {
 }
 
 #[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2")]
+fn spread_words(halves: __m256i, lengths: __m256i) -> __m256i {
+    let first = _mm256_and_si256(lengths, _mm256_set1_epi32(0xFFFF));
+    let second = _mm256_slli_epi32::<16>(_mm256_srlv_epi32(halves, first));
+    _mm256_blend_epi16::<0xAA>(halves, second)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2")]
+fn spread_bytes(halves: __m256i, lengths: __m256i) -> __m256i {
+    let pair_bits = _mm256_maddubs_epi16(lengths, _mm256_set1_epi8(1));
+    let pairs = spread_words(halves, pair_bits);
+    let first = _mm256_and_si256(lengths, _mm256_set1_epi16(0xFF));
+    let up_to_bit_7 = _mm256_shuffle_epi8(
+        splat([-128, 64, 32, 16, 8, 4, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0]),
+        first,
+    );
+    let up_to_bit_7 = _mm256_and_si256(up_to_bit_7, _mm256_set1_epi16(0xFF));
+    let second = _mm256_slli_epi16::<1>(_mm256_mullo_epi16(pairs, up_to_bit_7));
+    _mm256_blendv_epi8(pairs, second, _mm256_set1_epi16(0xFF00u16 as i16))
+}
+
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt")]
 unsafe fn samples(
     row: &Row,
@@ -572,7 +618,12 @@ unsafe fn samples(
                     m,
                 );
                 _mm256_store_si256(wk.mask.as_mut_ptr().add(q).cast(), mask);
-                _mm256_store_si256(wk.bits.as_mut_ptr().add(q).cast(), _mm256_sad_epu8(m, zero));
+                _mm256_store_si256(wk.lengths.as_mut_ptr().add(q).cast(), m);
+                let pair_bits = _mm256_maddubs_epi16(m, _mm256_set1_epi8(1));
+                _mm256_store_si256(
+                    wk.half_bits.as_mut_ptr().add(q).cast(),
+                    _mm256_madd_epi16(pair_bits, _mm256_set1_epi16(1)),
+                );
                 _mm256_store_si256(
                     wk.top.as_mut_ptr().add(q).cast(),
                     _mm256_and_si256(implied, e1),
@@ -613,7 +664,11 @@ unsafe fn samples(
                 );
                 let k = q + 4 * h;
                 _mm256_store_si256(wk.mask.as_mut_ptr().add(k).cast(), mask);
-                _mm256_store_si256(wk.bits.as_mut_ptr().add(k).cast(), _mm256_sad_epu8(m, zero));
+                _mm256_store_si256(wk.lengths.as_mut_ptr().add(k).cast(), m);
+                _mm256_store_si256(
+                    wk.half_bits.as_mut_ptr().add(k).cast(),
+                    _mm256_madd_epi16(m, _mm256_set1_epi16(1)),
+                );
                 _mm256_store_si256(
                     wk.top.as_mut_ptr().add(k).cast(),
                     _mm256_and_si256(_mm256_sub_epi16(mask, ones), e1),
@@ -636,8 +691,9 @@ unsafe fn samples(
             };
             for i in fields {
                 let bits = load64(ms.add(at >> 3)) >> (at & 7);
-                *wk.field.as_mut_ptr().add(i) = dep::<64>(bits, *wk.mask.as_ptr().add(i));
-                at += *wk.bits.as_ptr().add(i) as usize;
+                let [low_bits, high_bits] = *wk.half_bits.as_ptr().add(i);
+                *wk.halves.as_mut_ptr().add(i) = [bits as u32, (bits >> low_bits) as u32];
+                at += (low_bits + high_bits) as usize;
             }
         }
         l.ms_at = at.min(l.ms_end);
@@ -650,7 +706,11 @@ unsafe fn samples(
                     _mm256_storeu_si256(below.add(1 + q).cast(), zero);
                 }
                 BYTES => {
-                    let field = _mm256_load_si256(wk.field.as_ptr().add(q).cast());
+                    let lengths = _mm256_load_si256(wk.lengths.as_ptr().add(q).cast());
+                    let field =
+                        spread_bytes(_mm256_load_si256(wk.halves.as_ptr().add(q).cast()), lengths);
+                    let field =
+                        _mm256_and_si256(field, _mm256_load_si256(wk.mask.as_ptr().add(q).cast()));
                     let v =
                         _mm256_or_si256(field, _mm256_load_si256(wk.top.as_ptr().add(q).cast()));
                     let v1 = _mm256_or_si256(v, _mm256_load_si256(wk.sig.as_ptr().add(q).cast()));
@@ -683,7 +743,14 @@ unsafe fn samples(
                     let rows = splat([0, 1, 4, 5, 8, 9, 12, 13, 2, 3, 6, 7, 10, 11, 14, 15]);
                     let odd = splat([2, 3, 6, 7, 10, 11, 14, 15, -1, -1, -1, -1, -1, -1, -1, -1]);
                     for k in [q, q + 4] {
-                        let field = _mm256_load_si256(wk.field.as_ptr().add(k).cast());
+                        let field = spread_words(
+                            _mm256_load_si256(wk.halves.as_ptr().add(k).cast()),
+                            _mm256_load_si256(wk.lengths.as_ptr().add(k).cast()),
+                        );
+                        let field = _mm256_and_si256(
+                            field,
+                            _mm256_load_si256(wk.mask.as_ptr().add(k).cast()),
+                        );
                         let v = _mm256_or_si256(
                             field,
                             _mm256_load_si256(wk.top.as_ptr().add(k).cast()),
