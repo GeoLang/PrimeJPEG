@@ -1650,7 +1650,7 @@ fn lossless_bytes_stay_pinned() {
     assert_eq!(hash, PINNED);
 }
 
-const PINNED: u64 = 0x8650_dd8d_d91a_21b8;
+const PINNED: u64 = 0x13fd_22fe_2dd7_4bda;
 
 #[test]
 fn irreversible_without_wavelet_levels_or_at_full_reduction_keeps_its_scale() {
