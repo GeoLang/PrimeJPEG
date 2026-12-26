@@ -9,7 +9,7 @@ use super::out::{Coef, Dst, Slim, interleave, store};
 use super::region;
 use super::t2::{self, Tile, TileComponent};
 use super::xfer::{Feed, Job, Lower, Part, Seen, Strip, Upper, Window, fit};
-use crate::codestream::Codestream;
+use crate::codestream::{Codestream, Progression, TilePart};
 use crate::error::{Error, Result};
 use crate::io::source;
 use crate::sched::{self, Scope};
@@ -419,6 +419,22 @@ const FETCHING_TILES_PER_THREAD: usize = 16;
 // with 24 threads, 64 tiles take 450 ms when each thread decodes a whole tile and 312 ms when threads share tiles
 const WHOLE_TILES_PER_THREAD: usize = 4;
 
+// half size decodes of a 671 MB file take 1082 ms and 106 MB mapped, 1156 ms and 302 MB fetched
+const LEAST_REDUCE_TO_PICK_BYTES: u32 = 2;
+
+// linux reads 128 KiB ahead by default, picked bytes of 43 KB tile-parts take 165 ms and mapped ones 119 ms
+const LEAST_PART_TO_PICK_BYTES: usize = 128 << 10;
+
+fn starts_with_small_sizes(cs: &Codestream, part: &TilePart) -> bool {
+    let cod = part.header.cod.as_ref().or(cs.main.cod.as_ref());
+    let by_resolution = cod.is_some_and(|cod| match cod.progression {
+        Progression::Rlcp | Progression::Rpcl => true,
+        Progression::Lrcp => cod.layers == 1,
+        Progression::Pcrl | Progression::Cprl => false,
+    });
+    by_resolution && part.header.poc.is_empty() && cs.main.poc.is_empty()
+}
+
 fn stream_with(
     cs: &Codestream,
     data: &[u8],
@@ -490,7 +506,11 @@ fn stream_with(
         .iter()
         .any(|&(_, t)| cs.parts(t).any(|p| !p.plt.is_empty()));
     let fetches_bytes = has_packet_lengths || !cs.plm.is_empty();
-    let fetches_bytes = fetches_bytes && area != geom::image_rect(siz);
+    let parts = || needed.iter().flat_map(|&(_, t)| cs.parts(t));
+    let part_bytes: usize = parts().map(|part| part.data.len()).sum();
+    let has_large_parts = part_bytes >= LEAST_PART_TO_PICK_BYTES * parts().count();
+    let picks_bytes = reduce >= LEAST_REDUCE_TO_PICK_BYTES && has_large_parts;
+    let fetches_bytes = fetches_bytes && (picks_bytes || area != geom::image_rect(siz));
     // A lone thread gains nothing from reading the next row of tiles while this one is
     // decoded, and would hold the tables and the bytes of both.
     let lone = rayon::current_num_threads() == 1;
@@ -498,6 +518,16 @@ fn stream_with(
     // needed again before the tiles are read.
     if !fetches_bytes {
         source::discard(data, 0..data.len());
+        let has_short_starts = |part: &TilePart| {
+            part.data.len() < source::READ_AHEAD && starts_with_small_sizes(cs, part)
+        };
+        if picks_bytes && parts().all(has_short_starts) {
+            let start =
+                |part: &TilePart| part.data.start..part.data.start + (part.data.len() >> reduce);
+            source::request_spans(data, parts().map(start));
+        } else {
+            source::read_ahead(data);
+        }
     }
     let threads = rayon::current_num_threads();
     let count = needed.len();
@@ -2297,5 +2327,78 @@ mod tests {
         assert!(!first_tile.is_empty() && first_tile.iter().all(|&b| b == 0));
         drop(file);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn is_read_ahead_off(file: &[u8]) -> bool {
+        let address = file.as_ptr() as usize;
+        let maps = std::fs::read_to_string("/proc/self/smaps").unwrap();
+        let mut is_in_file = false;
+        for line in maps.lines() {
+            let range = line.split(' ').next().unwrap().split_once('-');
+            let ends = range.and_then(|(from, to)| {
+                let from = usize::from_str_radix(from, 16).ok()?;
+                Some((from, usize::from_str_radix(to, 16).ok()?))
+            });
+            if let Some((from, to)) = ends {
+                is_in_file = (from..to).contains(&address);
+            }
+            if is_in_file && let Some(flags) = line.strip_prefix("VmFlags:") {
+                return flags.split_whitespace().any(|flag| flag == "rr");
+            }
+        }
+        panic!("no mapping at {address:x}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn read_ahead_is_off_only_for_reduced_decodes_of_tiles_with_small_sizes_first() {
+        let component = Component {
+            width: 1024,
+            height: 1024,
+            precision: 8,
+            signed: false,
+            data: (0..1024 * 1024u32)
+                .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as i32)
+                .collect(),
+        };
+        let image = Image {
+            components: vec![component],
+        };
+        let cases = [
+            (Progression::Lrcp, 512, true),
+            (Progression::Rpcl, 512, true),
+            (Progression::Pcrl, 512, false),
+            (Progression::Lrcp, 128, false),
+        ];
+        for (progression, tile, expected) in cases {
+            let options = crate::encode::Options {
+                tile_size: Some((tile, tile)),
+                progression,
+                ..Default::default()
+            };
+            let bytes = crate::encode::encode(&image, &options).unwrap();
+            let name = format!(
+                "excalibur-read-ahead-{progression:?}-{tile}-{}",
+                std::process::id()
+            );
+            let path = std::env::temp_dir().join(name);
+            std::fs::write(&path, &bytes).unwrap();
+            let file = source::Source::open(&path).unwrap();
+            let cs = Codestream::parse(&file).unwrap();
+            let area = geom::image_rect(&cs.siz);
+            for (reduce, expected) in [(2, expected), (0, false)] {
+                let mapped = super::super::image::decode(&cs, &file, reduce, area).unwrap();
+                let read = super::super::image::decode(&cs, &bytes, reduce, area).unwrap();
+                assert!(mapped == read, "{progression:?} {reduce}");
+                assert_eq!(
+                    is_read_ahead_off(&file),
+                    expected,
+                    "{progression:?} {reduce}"
+                );
+            }
+            drop(file);
+            std::fs::remove_file(&path).unwrap();
+        }
     }
 }

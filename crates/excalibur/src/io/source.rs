@@ -3,7 +3,7 @@ use std::io::Read;
 use std::ops::{Deref, Range};
 use std::path::Path;
 #[cfg(not(target_family = "wasm"))]
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(not(target_family = "wasm"))]
 use std::sync::{Arc, RwLock};
@@ -30,6 +30,8 @@ struct Map {
     #[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
     file: File,
     held: Box<[AtomicU32]>,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    is_read_ahead_off: AtomicBool,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -86,39 +88,36 @@ impl Map {
 }
 
 #[cfg(not(target_family = "wasm"))]
+fn map_of(part: &[u8]) -> Option<Arc<Map>> {
+    if LIVE.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+    let maps = MAPS.read().unwrap_or_else(|e| e.into_inner());
+    let includes_part = |m: &&Arc<Map>| {
+        let (w, p) = (m.map.as_ptr_range(), part.as_ptr_range());
+        w.start <= p.start && p.end <= w.end
+    };
+    maps.iter().find(includes_part).cloned()
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn chunks(
     file: &[u8],
     spans: impl Iterator<Item = Range<usize>>,
     mut then: impl FnMut(&Map, Range<usize>),
 ) {
-    if LIVE.load(Ordering::Relaxed) == 0 {
-        return;
-    }
-    let maps = MAPS.read().unwrap_or_else(|e| e.into_inner());
-    let whole = |m: &&Arc<Map>| m.map.as_ptr_range();
-    let inside = |m: &&Arc<Map>| {
-        let (w, f) = (whole(m), file.as_ptr_range());
-        w.start <= f.start && f.end <= w.end
-    };
-    let Some(m) = maps.iter().find(inside) else {
+    let Some(m) = map_of(file) else {
         return;
     };
     let base = file.as_ptr() as usize - m.map.as_ptr() as usize;
     for s in spans.filter(|s| !s.is_empty() && s.end <= file.len()) {
-        then(m, (base + s.start) / CHUNK..(base + s.end - 1) / CHUNK + 1);
+        then(&m, (base + s.start) / CHUNK..(base + s.end - 1) / CHUNK + 1);
     }
 }
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn mapped_file(part: &[u8]) -> Option<(File, u64)> {
-    if LIVE.load(Ordering::Relaxed) == 0 {
-        return None;
-    }
-    let maps = MAPS.read().unwrap_or_else(|e| e.into_inner());
-    let m = maps.iter().find(|m| {
-        let (w, p) = (m.map.as_ptr_range(), part.as_ptr_range());
-        w.start <= p.start && p.end <= w.end
-    })?;
+    let m = map_of(part)?;
     let file = m.file.try_clone().ok()?;
     Some((
         file,
@@ -300,6 +299,36 @@ pub(crate) fn discard(file: &[u8], span: Range<usize>) {
     });
 }
 
+// btrfs reads 4 MiB of a file for one access to a mapped page
+pub(crate) const READ_AHEAD: usize = 4 << 20;
+
+#[cfg_attr(not(unix), allow(unused_variables))]
+pub(crate) fn request_spans(file: &[u8], spans: impl Iterator<Item = Range<usize>>) {
+    #[cfg(unix)]
+    if let Some(m) = map_of(file) {
+        m.is_read_ahead_off.store(true, Ordering::Relaxed);
+        // linux without this advice reads the bytes around a mapped page too
+        let _ = m.map.advise(memmap2::Advice::Random);
+        let base = file.as_ptr() as usize - m.map.as_ptr() as usize;
+        for span in spans {
+            let start = base + span.start;
+            let _ = m
+                .map
+                .advise_range(memmap2::Advice::WillNeed, start, span.len());
+        }
+    }
+}
+
+#[cfg_attr(not(unix), allow(unused_variables))]
+pub(crate) fn read_ahead(file: &[u8]) {
+    #[cfg(unix)]
+    if let Some(m) = map_of(file)
+        && m.is_read_ahead_off.swap(false, Ordering::Relaxed)
+    {
+        let _ = m.map.advise(memmap2::Advice::Normal);
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Behind {
     mark: usize,
@@ -334,6 +363,7 @@ impl Source {
                 map,
                 file,
                 held: held.collect(),
+                is_read_ahead_off: AtomicBool::new(false),
             });
             MAPS.write()
                 .unwrap_or_else(|e| e.into_inner())

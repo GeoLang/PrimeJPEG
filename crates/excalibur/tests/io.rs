@@ -1410,6 +1410,56 @@ fn small_tiles(options: Options) -> Vec<u8> {
     encode::encode(&image, &options).unwrap()
 }
 
+#[test]
+fn a_mapped_file_decodes_at_every_size_as_its_bytes() {
+    let noise = Component {
+        data: (0..1024 * 1024u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as i32)
+            .collect(),
+        ..plane(1024, 1024, 8, 5, false)
+    };
+    let image = Image {
+        components: vec![noise],
+    };
+    let by_position = Options {
+        progression: excalibur::codestream::Progression::Pcrl,
+        ..Options::default()
+    };
+    let with_packet_lengths = Options {
+        plt: true,
+        ..Options::default()
+    };
+    let cases = [
+        ("default", Options::default()),
+        ("position", by_position),
+        ("lengths", with_packet_lengths),
+    ];
+    for (name, options) in cases {
+        let options = Options {
+            tile_size: Some((512, 512)),
+            ..options
+        };
+        let bytes = encode::encode(&image, &options).unwrap();
+        let doc = Document::parse(&bytes).unwrap();
+        let part_bytes = doc.codestream.tile_parts[0].data.len();
+        assert!(part_bytes > 128 << 10, "{name}: {part_bytes} bytes");
+        let path = dir().join(format!("sizes-{name}.j2c"));
+        std::fs::write(&path, &bytes).unwrap();
+        let source = io::Source::open(&path).unwrap();
+        let doc = Document::parse(&source).unwrap();
+        for reduce in [4, 3, 2, 1, 0] {
+            let view = View {
+                reduce,
+                ..View::default()
+            };
+            assert!(
+                doc.decode_view(&source, &view).unwrap() == doc.decode_view(&bytes, &view).unwrap(),
+                "{name} {reduce}"
+            );
+        }
+    }
+}
+
 fn view_of_tile(doc: &Document, tile: u32) -> View {
     View {
         region: Some(doc.tile_region(tile).unwrap()),
