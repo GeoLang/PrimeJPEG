@@ -369,25 +369,17 @@ fn dep<const BITS: u32>(src: u64, mask: u64) -> u64 {
 
 #[cfg(target_arch = "x86_64")]
 #[inline]
-fn every_fourth_bit(bits: u64) -> u16 {
-    let ones = bits & ROW;
-    let twos = (ones | ones >> 3) & 0x0303_0303_0303_0303;
-    let fours = (twos | twos >> 6) & 0x000F_000F_000F_000F;
-    let eights = (fours | fours >> 12) & 0x0000_00FF_0000_00FF;
-    (eights | eights >> 24) as u16
-}
-
-#[cfg(target_arch = "x86_64")]
-#[inline]
 #[target_feature(enable = "avx2")]
 fn bump<const N: usize>(v: &mut [u16; 16], r: usize, m: [u64; N], add: [u16; N]) {
-    let lane = _mm256_setr_epi16(
-        1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, -32768,
+    let column_bytes = _mm256_setr_epi8(
+        0, -1, 0, -1, 1, -1, 1, -1, 2, -1, 2, -1, 3, -1, 3, -1, 4, -1, 4, -1, 5, -1, 5, -1, 6, -1,
+        6, -1, 7, -1, 7, -1,
     );
+    let row_bits = _mm256_set1_epi32(0x0010_0001 << r);
     let mut d = _mm256_setzero_si256();
     for (m, add) in m.into_iter().zip(add) {
-        let m = _mm256_set1_epi16(every_fourth_bit(m >> r) as i16);
-        let on = _mm256_cmpeq_epi16(_mm256_and_si256(m, lane), lane);
+        let columns = _mm256_shuffle_epi8(_mm256_set1_epi64x(m as i64), column_bytes);
+        let on = _mm256_cmpeq_epi16(_mm256_and_si256(columns, row_bits), row_bits);
         d = _mm256_add_epi16(d, _mm256_and_si256(on, _mm256_set1_epi16(add as i16)));
     }
     // SAFETY: `v` is 16 words.

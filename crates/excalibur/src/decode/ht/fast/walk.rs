@@ -161,7 +161,6 @@ macro_rules! walk {
 
             let mut above = [0u64; QM / 8 + 2];
             let mut reach = [0u64; QM / 8 + 2];
-            let (mut fresh, mut sign, mut bit) = ([0u64; QM / 8], [0u64; QM / 8], [0u64; QM / 8]);
             // The SigProp stream's next bits, `held` of them, the rest starting at bit `fill`: the
             // next 32 are loaded while a group is decoded and taken in once fewer than 32 are held,
             // so that no group waits on a load. Bits from the end on are zero, as the padding is.
@@ -219,31 +218,26 @@ macro_rules! walk {
                         new |= (on as u64) << (16 * g);
                         near = reach;
                     }
-                    fresh[i] = new;
-                    sign[i] = signs;
-                }
-                for i in 0..words {
-                    above[1 + i] = (sig[i] | fresh[i]) >> 3 & ROW;
-                    bit[i] = 0;
+                    above[1 + i] = (sig[i] | new) >> 3 & ROW;
+                    let mut refined = 0;
                     if passes > 1 {
                         for half in 0..2 {
                             let on = (sig[i] >> (32 * half)) as u32;
                             let bits = dep::<32>(peek(mrp, mrp_at), on as u64);
                             mrp_at = (mrp_at + on.count_ones() as usize).min(mrp_end);
-                            bit[i] |= bits << (32 * half);
+                            refined |= bits << (32 * half);
                         }
                     }
-                }
-                for r in 0..rows {
-                    let row = &mut slot.out[(4 * s + r) * shape.stride()..][..16 * words];
-                    for (i, v) in row.as_chunks_mut::<16>().0.iter_mut().enumerate() {
+                    for r in 0..rows {
+                        let row = &mut slot.out[(4 * s + r) * shape.stride() + 16 * i..];
+                        let v = row.first_chunk_mut::<16>().expect("sixteen words");
                         if passes == 1 {
                             // No magnitude refinement: only what turned significant changes.
-                            if fresh[i] & ROW << r != 0 {
-                                bump(v, r, [fresh[i], sign[i]], [add[2], add[3]]);
+                            if new & ROW << r != 0 {
+                                bump(v, r, [new, signs], [add[2], add[3]]);
                             }
-                        } else if (sig[i] | fresh[i]) & ROW << r != 0 {
-                            bump(v, r, [sig[i], bit[i], fresh[i], sign[i]], add);
+                        } else if (sig[i] | new) & ROW << r != 0 {
+                            bump(v, r, [sig[i], refined, new, signs], add);
                         }
                     }
                 }
