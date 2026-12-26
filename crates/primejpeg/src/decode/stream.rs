@@ -788,7 +788,7 @@ const TILES: u64 = 16 << 20;
 
 const ONE_TILE: u64 = 1 << 18;
 
-const LANES: u64 = 16 << 20;
+const LANES: u64 = 32 << 20;
 
 struct Row {
     band: Rect,
@@ -1236,9 +1236,16 @@ impl<'r> Tiles<'r, '_> {
             if h.sent.is_err() {
                 self.stop.store(true, SeqCst);
             }
-            // These tiles are done with: a mapped file can let all of their bytes go.
-            for part in self.rows[r].tiles.iter().flat_map(|&t| self.cs.parts(t)) {
-                source::discard(self.data, part.data.clone());
+            // `source::discard` drops only whole megabytes, and one can have bytes of two rows.
+            let last_two_rows = self.rows[r.saturating_sub(1)..=r].iter();
+            let parts = || {
+                let tiles = last_two_rows.clone().flat_map(|row| &row.tiles);
+                tiles.flat_map(|&t| self.cs.parts(t))
+            };
+            let start = parts().map(|part| part.data.start).min();
+            let end = parts().map(|part| part.data.end).max();
+            if let (Some(start), Some(end)) = (start, end) {
+                source::discard(self.data, start..end);
             }
             h.next += 1;
             self.handed.store(h.next, SeqCst);
