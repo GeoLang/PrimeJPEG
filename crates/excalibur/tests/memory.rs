@@ -54,7 +54,6 @@ fn allocations_over_the_memory_limit_are_errors() {
 }
 
 fn refused_over<T>(bytes: u64, run: impl Fn() -> excalibur::Result<T>) -> bool {
-    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     excalibur::set_memory_limit(bytes);
     let limited = run();
     excalibur::set_memory_limit(u64::MAX);
@@ -76,6 +75,7 @@ fn grey_codestream() -> Vec<u8> {
 
 #[test]
 fn repeated_headers_count_towards_the_memory_limit() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     for child in [b"jpch", b"jplh"] {
         let mut rest = boxed(b"jp2c", &grey_codestream());
         rest.extend(repeated(1 << 18, &boxed(child, &[])));
@@ -86,6 +86,7 @@ fn repeated_headers_count_towards_the_memory_limit() {
 
 #[test]
 fn overlapping_fragments_count_towards_the_memory_limit() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let codestream = grey_codestream();
     let start = jpx(&[], &boxed(b"mdat", &[])).len() as u64;
     let mut rest = boxed(b"mdat", &[codestream.clone(), vec![0; 1 << 16]].concat());
@@ -104,6 +105,7 @@ fn overlapping_fragments_count_towards_the_memory_limit() {
 
 #[test]
 fn mapped_channels_count_towards_the_memory_limit() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let header = boxed(b"cmap", &[0; 4 * 100]);
     let file = jpx(&header, &boxed(b"jp2c", &grey_codestream()));
     let doc = Document::parse(&file).unwrap();
@@ -112,6 +114,7 @@ fn mapped_channels_count_towards_the_memory_limit() {
 
 #[test]
 fn registered_codestreams_count_towards_the_memory_limit() {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut registration = vec![0, 1, 0, 1];
     registration.extend([0, 0, 1, 1, 0, 0].repeat(100));
     let header = boxed(b"creg", &registration);
