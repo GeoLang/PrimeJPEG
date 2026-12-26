@@ -1,3 +1,5 @@
+use std::hint::select_unpredictable;
+
 pub(crate) const QE: [(u32, u8, u8, bool); 47] = [
     (0x5601, 1, 1, true),
     (0x3401, 2, 6, false),
@@ -51,41 +53,59 @@ pub(crate) const QE: [(u32, u8, u8, bool); 47] = [
 pub const CX_RUN: usize = 17;
 pub const CX_UNIFORM: usize = 18;
 
-const fn word(state: usize, mps: usize) -> u32 {
-    QE[state].0 | ((state * 2 + mps) as u32) << 16
-}
+pub(crate) const CONTEXTS: usize = 32;
 
-pub(crate) static NEXT: [u64; 128] = {
-    let mut t = [0u64; 128];
-    let mut i = 0;
-    while i < 94 {
-        let (s, mps) = (i / 2, i % 2);
-        let (_, nmps, nlps, switch) = QE[s];
-        let m = word(nmps as usize, mps) as u64;
-        let l = word(nlps as usize, mps ^ switch as usize) as u64;
-        t[i] = m | l << 32;
-        i += 1;
-    }
-    t
+pub(crate) const INITIAL_STATES: [usize; CONTEXTS] = {
+    let mut states = [0; CONTEXTS];
+    states[0] = 4;
+    states[CX_RUN] = 3;
+    states[CX_UNIFORM] = 46;
+    states
 };
 
-pub(crate) type Ctx = [u32; 32];
+const VALUE_SHIFT: u32 = 48;
+
+const PROBABILITY_MASK: u64 = 0xFFFF << VALUE_SHIFT;
+
+const LEAST_INTERVAL: u64 = 0x8000 << VALUE_SHIFT;
+
+const INDEX_MASK: u64 = 0x7F;
+
+const FIRST_BYTE_SHIFT: u32 = VALUE_SHIFT - u8::BITS;
+
+const fn marker(held_bits: u32) -> u64 {
+    1 << (VALUE_SHIFT - 1 - held_bits)
+}
+
+pub(crate) const fn context(state: usize, mps: usize) -> u64 {
+    (QE[state].0 as u64) << VALUE_SHIFT | (state * 2 + mps) as u64
+}
+
+static NEXT: [u64; 256] = {
+    let mut next = [0; 256];
+    let mut i = 0;
+    while i < 2 * QE.len() {
+        let (state, mps) = (i / 2, i % 2);
+        let (_, nmps, nlps, switch) = QE[state];
+        next[2 * i] = context(nmps as usize, mps);
+        next[2 * i + 1] = context(nlps as usize, mps ^ switch as usize);
+        i += 1;
+    }
+    next
+};
+
+pub(crate) type Ctx = [u64; CONTEXTS];
 
 pub(crate) fn fresh_contexts() -> Ctx {
-    let mut c = [word(0, 0); 32];
-    c[0] = word(4, 0);
-    c[CX_RUN] = word(3, 0);
-    c[CX_UNIFORM] = word(46, 0);
-    c
+    INITIAL_STATES.map(|state| context(state, 0))
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Mq<'a, const LEAN: bool = false> {
     data: &'a [u8],
     pos: usize,
-    a: u32,
+    a: u64,
     c: u64,
-    ct: u32,
 }
 
 impl<'a, const LEAN: bool> Mq<'a, LEAN> {
@@ -93,14 +113,12 @@ impl<'a, const LEAN: bool> Mq<'a, LEAN> {
         let mut d = Mq {
             data,
             pos: 0,
-            a: 0x8000,
+            a: LEAST_INTERVAL,
             c: 0,
-            ct: 0,
         };
-        d.c = d.byte(0) << 48;
+        d.c = d.byte(0) << VALUE_SHIFT | marker(0);
         let mut d = d.fill();
         d.c <<= 7;
-        d.ct -= 7;
         d
     }
 
@@ -111,84 +129,88 @@ impl<'a, const LEAN: bool> Mq<'a, LEAN> {
 
     #[inline(never)]
     fn fill(mut self) -> Self {
+        let held_bits = VALUE_SHIFT - 1 - self.c.trailing_zeros();
+        self.c ^= marker(held_bits);
         if let Some(&next) = self.data.get(self.pos..).and_then(<[u8]>::first_chunk::<8>) {
             let next = u64::from_be_bytes(next);
             let zeros_for_ff = !next;
             let has_ff = zeros_for_ff.wrapping_sub(0x0101_0101_0101_0101) & next;
             if has_ff & 0x8080_8080_8080_8080 == 0 {
-                let taken = (40 - self.ct) / 8 + 1;
+                let taken = (FIRST_BYTE_SHIFT - held_bits).div_ceil(u8::BITS);
                 let six_bytes = next << 8 >> 16;
-                let kept = six_bytes >> (48 - 8 * taken) << (48 - 8 * taken);
-                self.c = self.c.wrapping_add(kept >> self.ct);
-                self.ct += 8 * taken;
+                let unused_bits = VALUE_SHIFT - u8::BITS * taken;
+                let kept = six_bytes >> unused_bits << unused_bits;
+                self.c = self.c.wrapping_add(kept >> held_bits);
+                self.c |= marker(held_bits + u8::BITS * taken);
                 self.pos += taken as usize;
                 return self;
             }
         }
-        self.fill_by_bytes()
+        self.fill_by_bytes(held_bits)
     }
 
-    fn fill_by_bytes(mut self) -> Self {
-        while self.ct <= 40 {
+    fn fill_by_bytes(mut self, mut held_bits: u32) -> Self {
+        while held_bits < FIRST_BYTE_SHIFT {
+            let shift = FIRST_BYTE_SHIFT - held_bits;
             let b = self.byte(self.pos);
             let n = self.byte(self.pos + 1);
             if b == 0xFF && n > 0x8F {
-                self.c = self.c.wrapping_add(0xFF << (40 - self.ct));
-                self.ct += 8;
+                self.c = self.c.wrapping_add(0xFF << shift);
+                held_bits += 8;
             } else if b == 0xFF {
                 self.pos += 1;
-                self.c = self.c.wrapping_add(n << (41 - self.ct));
-                self.ct += 7;
+                self.c = self.c.wrapping_add(n << (shift + 1));
+                held_bits += 7;
             } else {
                 self.pos += 1;
-                self.c = self.c.wrapping_add(n << (40 - self.ct));
-                self.ct += 8;
+                self.c = self.c.wrapping_add(n << shift);
+                held_bits += 8;
             }
         }
+        self.c |= marker(held_bits);
         self
     }
 
     #[inline(always)]
-    pub(crate) fn decode(&mut self, w: &mut u32) -> u32 {
-        let cur = *w;
-        let qe = cur & 0xFFFF;
+    pub(crate) fn decode(&mut self, context: &mut u64) -> u32 {
+        let current = *context;
+        let mps = current as u32 & 1;
+        let qe = current & PROBABILITY_MASK;
         let a = self.a - qe;
-        if LEAN && a >= 0x8000 && ((self.c >> 48) as u32) >= qe {
+        if LEAN && a >= LEAST_INTERVAL && self.c >= qe {
             self.a = a;
-            self.c -= (qe as u64) << 48;
-            return cur >> 16 & 1;
+            self.c -= qe;
+            return mps;
         }
-        let pair = NEXT[(cur >> 16 & 127) as usize];
-        let exch = ((self.c >> 48) as u32) < qe;
-        let lps = (a < qe) ^ exch;
-        let ren = exch | (a < 0x8000);
-        let a = if exch { qe } else { a };
-        self.c -= if exch { 0 } else { (qe as u64) << 48 };
-        *w = if ren {
-            (pair >> (32 * lps as u32)) as u32
-        } else {
-            cur
-        };
-        let n = a.leading_zeros() - 16;
-        if self.ct < n {
-            *self = self.fill();
-        }
+        let exchange = self.c < qe;
+        let lps = (a < qe) ^ exchange;
+        let next = NEXT[((current & INDEX_MASK) << 1) as usize | lps as usize];
+        // rustc turns a plain `if` here into jumps that are mispredicted
+        let a = select_unpredictable(exchange, qe, a);
+        self.c -= select_unpredictable(exchange, 0, qe);
+        *context = select_unpredictable(a < LEAST_INTERVAL, next, current);
+        let n = a.leading_zeros();
         self.a = a << n;
         self.c <<= n;
-        self.ct -= n;
-        (cur >> 16 & 1) ^ lps as u32
+        let marker_left_low_half = self.c as u32 == 0;
+        if marker_left_low_half {
+            *self = self.fill();
+        }
+        mps ^ lps as u32
     }
 
     #[inline(always)]
-    pub(crate) fn zeros(&mut self, w: u32, n: u32) -> u32 {
-        if w >> 16 & 1 != 0 {
+    pub(crate) fn zeros(&mut self, context: u64, n: u32) -> u32 {
+        if context & 1 != 0 {
             return 0;
         }
-        let qe = w & 0xFFFF;
-        let d = ((self.c >> 48) as u32).min(self.a - 0x8000);
+        let qe = (context >> VALUE_SHIFT) as u32;
+        let room = self.c.min(self.a - LEAST_INTERVAL);
+        let d = (room >> VALUE_SHIFT) as u32;
         let k = if n * qe <= d { n } else { d / qe };
-        self.a -= k * qe;
-        self.c -= ((k * qe) as u64) << 48;
+        let taken = ((k * qe) as u64) << VALUE_SHIFT;
+        self.a -= taken;
+        self.c -= taken;
         k
     }
 }
@@ -246,19 +268,20 @@ mod tests {
         data[1000..1004].copy_from_slice(&[0xFF, 0x12, 0xFF, 0x8F]);
         data[3000..3002].copy_from_slice(&[0xFF, 0x90]);
         for pos in 0..data.len() + 2 {
-            for ct in 0..=15 {
-                let start: Mq = Mq {
+            for held_bits in 0..=15 {
+                let unmarked: Mq = Mq {
                     data: &data,
                     pos,
-                    a: 0x8000,
-                    c: 0x1234 << 48,
-                    ct,
+                    a: LEAST_INTERVAL,
+                    c: 0x1234 << VALUE_SHIFT,
                 };
-                let (fast, slow) = (start.fill(), start.fill_by_bytes());
+                let mut start = unmarked;
+                start.c |= marker(held_bits);
+                let (fast, slow) = (start.fill(), unmarked.fill_by_bytes(held_bits));
                 assert_eq!(
-                    (fast.pos, fast.c, fast.ct),
-                    (slow.pos, slow.c, slow.ct),
-                    "byte {pos}, {ct} bits held"
+                    (fast.pos, fast.c),
+                    (slow.pos, slow.c),
+                    "byte {pos}, {held_bits} bits held"
                 );
             }
         }

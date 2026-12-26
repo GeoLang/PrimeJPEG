@@ -1,4 +1,28 @@
-use crate::decode::mq::{NEXT, QE};
+use crate::decode::mq::{CONTEXTS, INITIAL_STATES, QE};
+
+const fn word(state: usize, mps: usize) -> u32 {
+    QE[state].0 | ((state * 2 + mps) as u32) << 16
+}
+
+static NEXT: [u64; 128] = {
+    let mut t = [0u64; 128];
+    let mut i = 0;
+    while i < 94 {
+        let (s, mps) = (i / 2, i % 2);
+        let (_, nmps, nlps, switch) = QE[s];
+        let m = word(nmps as usize, mps) as u64;
+        let l = word(nlps as usize, mps ^ switch as usize) as u64;
+        t[i] = m | l << 32;
+        i += 1;
+    }
+    t
+};
+
+pub(crate) type Ctx = [u32; CONTEXTS];
+
+pub(crate) fn fresh_contexts() -> Ctx {
+    INITIAL_STATES.map(|state| word(state, 0))
+}
 
 static STEP: [u32; 512] = {
     let mut t = [0u32; 512];
@@ -294,7 +318,7 @@ impl RawEncoder {
 mod tests {
     use super::*;
     use crate::decode::mq::RawDecoder;
-    use crate::decode::mq::{CX_RUN, Mq, QE, fresh_contexts};
+    use crate::decode::mq::{self, CX_RUN, Mq, QE};
 
     struct Reference<'a> {
         data: &'a [u8],
@@ -341,8 +365,8 @@ mod tests {
             r
         }
 
-        fn decode(&mut self, w: &mut u32) -> u32 {
-            let (state, mps) = ((*w >> 17) as usize, *w >> 16 & 1);
+        fn decode(&mut self, w: &mut u64) -> u32 {
+            let (state, mps) = ((*w as u32 >> 1) as usize, *w as u32 & 1);
             let (qe, nmps, nlps, switch) = QE[state];
             self.a -= qe;
             let lps = if (self.c >> 16) < qe {
@@ -361,7 +385,7 @@ mod tests {
             } else {
                 (nmps, mps)
             };
-            *w = QE[state as usize].0 | (state as u32 * 2 + mps_next) << 16;
+            *w = mq::context(state as usize, mps_next as usize);
             while self.a & 0x8000 == 0 {
                 if self.ct == 0 {
                     self.byte_in();
@@ -396,8 +420,8 @@ mod tests {
                 .collect();
             let mut dec = Mq::<LEAN>::new(&data);
             let mut reference = Reference::new(&data);
-            let mut ctx = fresh_contexts();
-            let mut ctx2 = fresh_contexts();
+            let mut ctx = mq::fresh_contexts();
+            let mut ctx2 = mq::fresh_contexts();
             for i in 0..20000 {
                 if next() % 8 == 0 {
                     let k = dec.zeros(ctx[CX_RUN], next() % 40);
@@ -441,8 +465,8 @@ mod tests {
             let mut dec = Mq::<false>::new(&data);
             let mut reference = Reference::new(&data);
             let mut at = Position::new(&data);
-            let mut ctx = fresh_contexts();
-            let mut ctx2 = fresh_contexts();
+            let mut ctx = mq::fresh_contexts();
+            let mut ctx2 = mq::fresh_contexts();
             for (&(cx, d), &s) in symbols.iter().zip(&shifts) {
                 assert_eq!(dec.decode(&mut ctx[cx]), d);
                 assert_eq!(reference.decode(&mut ctx2[cx]), d);

@@ -1,10 +1,10 @@
 use super::block::Src;
 #[cfg(not(target_arch = "aarch64"))]
 use super::census::{transpose_bytes, transpose8};
-use super::mq::{MqEncoder, Position, REPEAT, RawEncoder, Reg};
+use super::mq::{Ctx, MqEncoder, Position, REPEAT, RawEncoder, Reg, fresh_contexts};
 use crate::codestream::BlockStyle;
 use crate::decode::geom::Orientation;
-use crate::decode::mq::{CX_RUN, CX_UNIFORM, Ctx, fresh_contexts};
+use crate::decode::mq::{CX_RUN, CX_UNIFORM};
 use crate::decode::t1::{Coder, Flags};
 use crate::decode::t2::segment_index_from;
 
