@@ -7,7 +7,6 @@ version = "0.1.5"
 edition = "2024"
 license = "AGPL-3.0-only AND Apache-2.0"
 authors = ["Abdullah Alam <alam@bentopdf.com>"]
-homepage = "https://github.com/GeoLang/excalibur"
 repository = "https://github.com/GeoLang/excalibur"
 rust-version = "1.89"
 keywords = ["jpeg2000", "htj2k", "j2k", "jp2", "codec"]

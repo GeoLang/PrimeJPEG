@@ -20,6 +20,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 const STRIPE: u32 = 16;
 
+const LARGEST_SHIFT: u32 = 16;
+
 const TALL: u32 = 1;
 
 const SLOTS: usize = 4;
@@ -35,7 +37,7 @@ fn flat_cuts(preps: &[Prep], odd: &[Prep], band: Rect, threads: usize) -> Vec<Re
     let mut rows = 0u64;
     let flat = codings.all(|k| {
         let top = &k.tc.resolutions[k.keep - 1];
-        let high = (1u64 << k.tc.coding.block_height_exp) << top.vshift.min(16);
+        let high = (1u64 << k.tc.coding.block_height_exp) << top.vshift.min(LARGEST_SHIFT);
         rows = rows.max(high * k.tc.dy as u64);
         k.keep == 1
     });
@@ -234,7 +236,7 @@ fn overlapped(
 fn stripes(k: &Coding, area: Rect, threads: usize) -> Vec<Rect> {
     let top = &k.tc.resolutions[k.keep - 1];
     let tall = if threads > 1 { TALL } else { 0 };
-    let rows = ((STRIPE << tall) << top.vshift.min(16)).saturating_mul(k.tc.dy) as u64;
+    let rows = ((STRIPE << tall) << top.vshift.min(LARGEST_SHIFT)).saturating_mul(k.tc.dy) as u64;
     // Taller ones for a picture of more rows than any real one has: what is planned and kept
     // for each stripe then stays small beside the picture. So many rows leave few columns.
     let rows = rows
@@ -1537,8 +1539,6 @@ pub(super) struct TileRow<'a> {
     pub(super) threads: usize,
 }
 
-const AHEAD: usize = 1;
-
 const SHORT: u32 = 64;
 
 const BLOCK_ROWS: u64 = 1;
@@ -1587,10 +1587,11 @@ impl<'a> TileRow<'a> {
     fn ahead(&self) -> usize {
         let k = &self.preps[0].codings[0];
         let top = &k.tc.resolutions[k.keep - 1];
-        let rows = (2u64 << k.tc.coding.block_height_exp) << top.vshift.min(16);
-        let stripe = self.cuts[0].height().max(1) as u64;
-        let want = (self.block_rows() * rows * k.tc.dy as u64).div_ceil(stripe) as usize;
-        want.min(self.cuts.len() / 8).max(AHEAD)
+        const ROWS_PER_BAND_ROW: u64 = 2;
+        let block_height = 1u64 << k.tc.coding.block_height_exp;
+        let rows = (ROWS_PER_BAND_ROW * block_height) << top.vshift.min(LARGEST_SHIFT);
+        let stripe = self.cuts.iter().map(Rect::height).fold(1, u32::max) as u64;
+        (self.block_rows() * rows * k.tc.dy as u64).div_ceil(stripe) as usize
     }
 
     fn block_rows(&self) -> u64 {
@@ -1602,7 +1603,7 @@ impl<'a> TileRow<'a> {
         let a = self.areas[p];
         let k = &self.preps[p].codings[0];
         let top = &k.tc.resolutions[k.keep - 1];
-        let unit = (1u64 << top.hshift.min(16)) * k.tc.dx as u64;
+        let unit = (1u64 << top.hshift.min(LARGEST_SHIFT)) * k.tc.dx as u64;
         // A panel's components are lifted apart, so a thread each needs fewer and wider
         // panels: what a row costs beyond its samples is paid once a panel.
         let tasks = self.preps.len() * self.preps[p].codings.len();
